@@ -8,13 +8,15 @@ while [ -L "$launcher" ]; do
     case "$launcher" in /*) ;; *) launcher="$parent/$launcher";; esac
 done
 app_dir=$(CDPATH= cd -- "$(dirname -- "$launcher")" && pwd -P)
-if [ "${1-}" = wait-for-pr ]; then
+case "${1-}" in
+wait-for-pr|wait-for-run|wait-for-hook|signal-hook)
     if [ -n "${VIBE_HARDER_HOST_CLI-}" ]; then
         export WSLENV="${WSLENV:+$WSLENV:}VIBE_HARDER_CHAT_ID/w:CODEX_MANAGER_DATA/w"
         exec "$(wslpath "$VIBE_HARDER_HOST_CLI")" "$@"
     fi
     exec "$app_dir/vh" "$@"
-fi
+    ;;
+esac
 if [ "$#" -gt 1 ]; then echo 'Usage: vibe-harder [directory] or vibe-harder wait-for-pr OWNER/REPO PR [--cancel]' >&2; exit 2; fi
 if [ "$#" -eq 1 ]; then
     if [ ! -d "$1" ]; then printf 'Directory does not exist: %s\n' "$1" >&2; exit 2; fi

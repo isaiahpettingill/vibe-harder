@@ -51,6 +51,38 @@ public class CliTests
     }
 
     [Trait("Category", "Integration")]
+    [AvaloniaFact]
+    public async Task NamedHookResumesTheOriginalAgentSession()
+    {
+        using var store = new Store(Directory.CreateTempSubdirectory("vh-local-hook-cli-").FullName);
+        var workspace = new Workspace("workspace", "", store.DirectoryPath);
+        var chat = new Chat { WorkspaceId = workspace.Id };
+        store.Save(workspace); store.Save(chat);
+        await using var runtime = new ChatRuntime(chat, workspace, store, "node \"" + Fixture + "\"");
+        using var service = new SessionService(store, [workspace], [chat], (_, _) => runtime);
+        using var stop = new CancellationTokenSource();
+        var serving = CliPipe.Serve(store.DirectoryPath, request => Dispatcher.UIThread.InvokeAsync(() => service.HandleLocal(request)), stop.Token);
+        try
+        {
+            await runtime.Send("Original task", []);
+            var session = chat.SessionId;
+            Assert.False(string.IsNullOrEmpty(session));
+            const string name = "example/253/completed";
+            var registered = await RunInChat(store.DirectoryPath, chat.Id, null, "wait-for-hook", name);
+            Assert.True(registered.Code == 0, registered.Error);
+            var signaled = await Run(store.DirectoryPath, "--json", "signal-hook", name);
+            Assert.True(signaled.Code == 0, signaled.Error);
+            Assert.Equal(1, JsonNode.Parse(signaled.Output)?["matchedChats"]?.GetValue<int>());
+            var until = DateTime.UtcNow.AddSeconds(10);
+            while (chat.Busy && DateTime.UtcNow < until) await Task.Delay(20, TestContext.Current.CancellationToken);
+            Assert.False(chat.Busy);
+            Assert.Equal(session, chat.SessionId);
+            Assert.Single(chat.Messages, message => message.Role == "user" && message.Text.Contains(name, StringComparison.Ordinal));
+        }
+        finally { stop.Cancel(); await serving; }
+    }
+
+    [Trait("Category", "Integration")]
     [AvaloniaTheory]
     [InlineData("Org/Repo", "45483362226")]
     [InlineData("https://github.com/Org/Repo/actions/runs/45483362226", null)]

@@ -155,6 +155,12 @@ Paste a GitHub Actions run link into the message, then open **Schedule send**. T
 
 From an agent chat, use `vibe-harder wait-for-run OWNER/REPO RUN_ID` or `vibe-harder wait-for-run RUN_URL`. With a bare `RUN_ID`, the command uses the workspace's GitHub `origin`. Both success and failure trigger one follow-up to the same chat when it is available. The command registers the wait and exits; `--cancel` removes it.
 
+## Wait for a custom hook
+
+From the agent chat, run `vibe-harder wait-for-hook namespace/item/completed`, then end the turn. The wait persists on the host. A trusted integration running under the same OS user and using the same Vibe Harder profile signals completion with `vibe-harder signal-hook namespace/item/completed`. It queues one follow-up per matching chat without interrupting a running turn. Use `--cancel` on the wait command to remove it. Names are case-sensitive; use a unique item ID and a suffix for the desired state.
+
+The host must be running to receive a signal. Register before the event; signals with no matching wait are not saved. Hooks do not expose a network endpoint, install a provider, or check external services. Configure your integration to send only the event name after it verifies the desired external status. A signal does not grant the agent authorization to act.
+
 ## Agent commands
 
 For the built-in Codex adapter, choose **Ultrafast** from the chat’s **Speed** menu when the selected model offers it. Ultrafast is an explicit choice for the current connection, never a default for new or reconnected chats. Availability and usage depend on the Codex model and plan.
