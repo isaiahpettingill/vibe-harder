@@ -123,7 +123,7 @@ public sealed partial class ChatRuntime(Chat chat, Workspace workspace, Store st
                 var accepted = whisperAccepted = new(TaskCreationOptions.RunContinuationsAsynchronously);
                 await client.Notify("_dev.dirac/whisper", RpcJson.Object(("sessionId", chat.SessionId), ("text", input.Text)));
                 await accepted.Task.WaitAsync(TimeSpan.FromSeconds(10), lifetime.Token);
-                var whispered = new Message { Role = "user", Provider = chat.Provider, Text = input.Text };
+                var whispered = new Message { Role = "user", Automated = input.Automated, Provider = chat.Provider, Text = input.Text };
                 chat.Messages.Add(whispered); store.SaveMessage(chat, whispered);
                 return true;
             }
@@ -142,7 +142,7 @@ public sealed partial class ChatRuntime(Chat chat, Workspace workspace, Store st
                 chat.Status = "Steered turn running — this adapter does not report its completion; Stop before sending another turn";
                 store.Setting("interrupted:" + chat.Id, JsonSerializer.Serialize(input, StoreJsonContext.Default.PendingInput));
             }
-            var message = new Message { Role = "user", Provider = chat.Provider, Text = CodexAsyncQuestions.Display(input.Text) };
+            var message = new Message { Role = "user", Automated = input.Automated, Provider = chat.Provider, Text = CodexAsyncQuestions.Display(input.Text) };
             foreach (var a in input.Attachments) message.Attachments.Add(a);
             chat.Messages.Add(message); store.SaveMessage(chat, message);
             return true;
@@ -155,7 +155,7 @@ public sealed partial class ChatRuntime(Chat chat, Workspace workspace, Store st
         if (!chat.QueuedInputs.Contains(input)) return;
         if (IsPrompting) await Stop();
         if (chat.Busy || lifetime.IsCancellationRequested) return;
-        RemoveQueued(input); var sending = Send(input.Text, input.Attachments); if (waitForCompletion) await sending;
+        RemoveQueued(input); var sending = Send(input); if (waitForCompletion) await sending;
     }
     public async Task AdvanceQueued(bool interrupt = false)
     {
@@ -164,7 +164,7 @@ public sealed partial class ChatRuntime(Chat chat, Workspace workspace, Store st
         try
         {
             var queued = chat.QueuedInputs.ToArray();
-            var input = new PendingInput(string.Join("\n\n", queued.Select(q => q.Text).Where(t => !string.IsNullOrWhiteSpace(t))), queued.SelectMany(q => q.Attachments).ToArray());
+            var input = new PendingInput(string.Join("\n\n", queued.Select(q => q.Text).Where(t => !string.IsNullOrWhiteSpace(t))), queued.SelectMany(q => q.Attachments).ToArray()) { Automated = queued.Any(q => q.Automated) };
             if (IsPrompting && !interrupt && SupportsSteering)
             {
                 if (await Steer(input)) foreach (var item in queued) RemoveQueued(item);
@@ -174,7 +174,7 @@ public sealed partial class ChatRuntime(Chat chat, Workspace workspace, Store st
             if (IsPrompting) await Stop();
             if (chat.Busy || lifetime.IsCancellationRequested || queued.Any(item => !chat.QueuedInputs.Contains(item))) return;
             foreach (var item in queued) RemoveQueued(item);
-            _ = Send(input.Text, input.Attachments);
+            _ = Send(input);
         }
         finally { advancingQueue = false; }
     }
@@ -301,7 +301,7 @@ public sealed partial class ChatRuntime(Chat chat, Workspace workspace, Store st
             Dispatcher.UIThread.Post(async () =>
             {
                 if (!lifetime.IsCancellationRequested && connected && !reconnecting && !IsPreparing && !chat.Busy && chat.QueuedInputs.Contains(next))
-                { RemoveQueued(next); await Send(next.Text, next.Attachments); }
+                { RemoveQueued(next); await Send(next); }
             });
     }
     public async Task Connect(bool replayHistory = false)
@@ -548,17 +548,20 @@ public sealed partial class ChatRuntime(Chat chat, Workspace workspace, Store st
         }
         finally { chat.Busy = false; IsLoadingHistory = false; Changed?.Invoke(); SendQueuedWhenReady(); }
     }
-    public Task Send(string text, Attachment[] attachments, bool autoResume = false) => IsChangingHistory ? Task.FromException(new IOException("Wait for the history change to finish.")) : reconnecting ? reconnectTask ?? Task.CompletedTask : chat.Busy ? activeTask ?? Task.CompletedTask : activeTask = SendCore(text, attachments, autoResume);
+    public Task Send(string text, Attachment[] attachments, bool autoResume = false) => Send(new PendingInput(text, attachments), autoResume);
+
+    internal Task Send(PendingInput input, bool autoResume = false) => IsChangingHistory ? Task.FromException(new IOException("Wait for the history change to finish.")) : reconnecting ? reconnectTask ?? Task.CompletedTask : chat.Busy ? activeTask ?? Task.CompletedTask : activeTask = SendCore(input, autoResume);
     public const string ResumePrompt = "Environment restarted. Continue";
-    private async Task SendCore(string text, Attachment[] attachments, bool autoResume)
+    private async Task SendCore(PendingInput input, bool autoResume)
     {
+        var (text, attachments) = input;
         activePlan = null;
         if (chat.Busy) return;
         if (chat.Archived) throw new IOException("Unarchive this chat before using it.");
         lastTurnRecoverable = false;
         chat.HasUnreadCompletion = false; chat.Busy = true; chat.Status = "Connecting…"; Changed?.Invoke();
         turn = CancellationTokenSource.CreateLinkedTokenSource(lifetime.Token);
-        chat.PendingInput = new(text, attachments); store.Save(chat);
+        chat.PendingInput = input; store.Save(chat);
         store.Setting("interrupted:" + chat.Id, JsonSerializer.Serialize(chat.PendingInput, StoreJsonContext.Default.PendingInput));
         var recoverConnection = false;
         var completed = false;
@@ -580,7 +583,7 @@ public sealed partial class ChatRuntime(Chat chat, Workspace workspace, Store st
                 restoredContext = (await store.ExportChatAsync(chat).WaitAsync(turn.Token)).Plain;
             }
             var continuation = string.IsNullOrWhiteSpace(text) && attachments.Length == 0;
-            var user = new Message { Role = continuation ? "system" : "user", Provider = chat.Provider, Text = continuation ? autoResume ? "Chat auto-resumed after unexpected restart" : "Chat resumed" : CodexAsyncQuestions.Display(text) + string.Concat(attachments.Select(a => $"\n\n📎 {a.Name}")) };
+            var user = new Message { Role = continuation ? "system" : "user", Automated = input.Automated, Provider = chat.Provider, Text = continuation ? autoResume ? "Chat auto-resumed after unexpected restart" : "Chat resumed" : CodexAsyncQuestions.Display(text) + string.Concat(attachments.Select(a => $"\n\n📎 {a.Name}")) };
             foreach (var a in attachments) user.Attachments.Add(a);
             chat.Messages.Add(user); store.SaveMessage(chat, user);
             chat.Status = "Working…"; Changed?.Invoke();
@@ -666,7 +669,7 @@ public sealed partial class ChatRuntime(Chat chat, Workspace workspace, Store st
             if (recoverConnection && !lifetime.IsCancellationRequested && !IsRecovering)
                 Dispatcher.UIThread.Post(() => { if (!lifetime.IsCancellationRequested && chat.InterruptedInput is { } input) recoveryTask = RecoverConnection(input); });
             if (completed && !IsSteering && !lifetime.IsCancellationRequested && chat.QueuedInputs.FirstOrDefault() is { } next)
-                Dispatcher.UIThread.Post(async () => { if (!lifetime.IsCancellationRequested && !IsChangingHistory && !chat.Busy && chat.QueuedInputs.Contains(next)) { RemoveQueued(next); await Send(next.Text, next.Attachments); } });
+                Dispatcher.UIThread.Post(async () => { if (!lifetime.IsCancellationRequested && !IsChangingHistory && !chat.Busy && chat.QueuedInputs.Contains(next)) { RemoveQueued(next); await Send(next); } });
         }
     }
     private void RestoreInput(string text, Attachment[] attachments)

@@ -39,7 +39,7 @@ public static class ChatPullRequests
         {
             var request = chat.PullRequests[i];
             if (request.State != "MERGED" || string.IsNullOrWhiteSpace(request.MergePrompt)) continue;
-            var input = new PendingInput(request.MergePrompt, []);
+            var input = new PendingInput(request.MergePrompt, []) { Automated = true };
             chat.QueuedInputs.Add(input); queued.Add(input);
             chat.PullRequests[i] = request with { MergePrompt = null };
         }

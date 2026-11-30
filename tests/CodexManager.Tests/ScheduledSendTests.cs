@@ -68,6 +68,7 @@ public class ScheduledSendTests
             reloaded.Dispatch(Send);
             reloaded.Dispatch(Send);
             Assert.Equal(finished ? [input.Text] : Array.Empty<string>(), delivered.Select(message => message.Text));
+            Assert.All(delivered, message => Assert.True(message.Automated));
             Assert.Equal(finished ? 0 : 1, reloaded.CountFor(chat.Id));
         }
         finally { RemoveTestDirectory(path); }

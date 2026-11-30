@@ -14,6 +14,7 @@ internal static class RemoteTranscript
             Provider = provider,
             Id = row["id"]!.GetValue<string>(),
             Role = row["role"]!.GetValue<string>(),
+            Automated = row["automated"]?.GetValue<bool>() == true,
             Sequence = row["sequence"]?.GetValue<int>() ?? 0
         };
         Update(message, row);

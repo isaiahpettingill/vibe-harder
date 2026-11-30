@@ -229,7 +229,7 @@ public static class Program
 
     private static async Task<int> Send(Client client, string chatId, string text, string method, bool wait, TimeSpan timeout, bool json, int after)
     {
-        var sent = await client.Call(new() { ["method"] = method, ["chatId"] = chatId, ["text"] = text });
+        var sent = await client.Call(new() { ["method"] = method, ["chatId"] = chatId, ["text"] = text, ["automated"] = true });
         if (!wait)
         {
             if (json) return Print(sent);

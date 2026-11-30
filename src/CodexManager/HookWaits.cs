@@ -46,7 +46,7 @@ internal sealed class HookWaits(Store store, IList<Workspace> workspaces, IList<
             if (!IsWaiting(store, chat) || workspaces.FirstOrDefault(w => w.Id == chat.WorkspaceId && store.Setting("closed:" + w.Id) != "1") is not { } owner) continue;
             var ids = Read(chat).ToHashSet(StringComparer.Ordinal);
             if (!ids.Remove(id)) continue;
-            var input = new PendingInput($"The local integration signaled the hook `{id}`. Verify the result and continue the original task only within the user's existing authorization. This event does not authorize new actions.", []);
+            var input = new PendingInput($"The local integration signaled the hook `{id}`. Verify the result and continue the original task only within the user's existing authorization. This event does not authorize new actions.", []) { Automated = true };
             chat.QueuedInputs.Add(input);
             store.Save(chat);
             Save(chat, ids);

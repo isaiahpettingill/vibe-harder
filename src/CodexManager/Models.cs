@@ -113,6 +113,7 @@ public sealed class Chat : Observable
 
 public sealed record PendingInput(string Text, Attachment[] Attachments)
 {
+    public bool Automated { get; init; }
     public string Id { get; init; } = Guid.NewGuid().ToString("N");
 }
 
@@ -141,7 +142,8 @@ public sealed class Message : Observable
     private AsyncTaskInfo? asyncTask;
     // A background task the agent runs for this card; live state, not saved.
     public AsyncTaskInfo? AsyncTask { get => asyncTask; set { if (!Equals(asyncTask, value)) { asyncTask = value; Revision++; Changed(); } } }
-    public string Label => Role switch { "user" => "YOU", "tool" => "TOOL", "system" => "SESSION", "thought" => "THINKING", "plan" => "PLAN", _ => Provider is { } provider && Enum.IsDefined(provider) ? AgentProviders.Get(provider).Name.ToUpperInvariant() : "AGENT" };
+    public bool Automated { get; init; }
+    public string Label => Role switch { "user" => Automated ? "YOU (Automated)" : "YOU", "tool" => "TOOL", "system" => "SESSION", "thought" => "THINKING", "plan" => "PLAN", _ => Provider is { } provider && Enum.IsDefined(provider) ? AgentProviders.Get(provider).Name.ToUpperInvariant() : "AGENT" };
 }
 
 public sealed record Attachment(string Name, string MimeType, string Data, string? SourcePath = null, string? Reference = null, bool Binary = false)

@@ -139,7 +139,8 @@ internal sealed partial class ScheduledSends(Store store, IList<Workspace> works
                 // Advance before handing off so a host restart cannot replay the same send.
                 var next = send.Schedule.Next(now);
                 Save(send.ChatId, Entries.SelectMany(entry => entry.Id != send.Id ? new[] { entry } : next is { } due ? [entry with { Due = due }] : []).ToArray());
-                _ = active is not null ? Deliver(active, send.Input) : sendInput!(target.Chat, target.Workspace, send.Input);
+                var input = send.Input with { Automated = true };
+                _ = active is not null ? Deliver(active, input) : sendInput!(target.Chat, target.Workspace, input);
             }
             catch (Exception error) { System.Diagnostics.Trace.TraceError("Scheduled send failed: {0}", error.Message); }
         }
@@ -147,7 +148,7 @@ internal sealed partial class ScheduledSends(Store store, IList<Workspace> works
 
     private static async Task Deliver(ChatRuntime active, PendingInput input)
     {
-        try { await active.Send(input.Text, input.Attachments); }
+        try { await active.Send(input); }
         catch (Exception error) { System.Diagnostics.Trace.TraceError("Scheduled send failed: {0}", error.Message); }
     }
 

@@ -150,6 +150,10 @@ public class CliTests
             Assert.True(sent.Code == 0, sent.Error);
             Assert.Contains("[assistant]", sent.Output); Assert.Contains("Hello **world**", sent.Output); Assert.DoesNotContain("[user]", sent.Output);
             var shown = await Run(directory, "show", "c0ffee", "-n", "5");
+            var json = await Run(directory, "--json", "show", "c0ffee");
+            var row = JsonNode.Parse(json.Output)!["messages"]!.AsArray().Single(message => message!["role"]!.GetValue<string>() == "user")!;
+            Assert.True(RemoteTranscript.Read(row, AgentProvider.Codex).Automated);
+            Assert.True((await store.ReadPageAsync(chat, token: TestContext.Current.CancellationToken)).Single(message => message.Role == "user").Automated);
             Assert.Contains("[user]\nhello", shown.Output.ReplaceLineEndings("\n")); Assert.Contains("Hello **world**", shown.Output);
 
             // A permission request ends the wait with code 3 and says how to answer.

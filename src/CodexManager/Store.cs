@@ -42,6 +42,8 @@ public sealed class Store : IDisposable
         if (recoveryColumn.ExecuteScalar() is null) Execute("ALTER TABLE chats ADD COLUMN pending_input TEXT");
         using var timestampColumn = db.CreateCommand(); timestampColumn.CommandText = "SELECT name FROM pragma_table_info('messages') WHERE name='timestamp'";
         if (timestampColumn.ExecuteScalar() is null) Execute("ALTER TABLE messages ADD COLUMN timestamp TEXT");
+        using var automatedColumn = db.CreateCommand(); automatedColumn.CommandText = "SELECT name FROM pragma_table_info('messages') WHERE name='automated'";
+        if (automatedColumn.ExecuteScalar() is null) Execute("ALTER TABLE messages ADD COLUMN automated INTEGER NOT NULL DEFAULT 0");
         if (backgroundWrites)
         {
             using var read = db.CreateCommand(); read.CommandText = "SELECT key,value FROM settings";
@@ -110,9 +112,9 @@ public sealed class Store : IDisposable
     }
     public void LoadMessages(Chat chat)
     {
-        using var cmd = db.CreateCommand(); cmd.CommandText = "SELECT m.id,m.role,m.text,m.tool_id,m.seq,d.json,m.timestamp FROM messages m LEFT JOIN message_details d ON d.message_id=m.id WHERE chat_id=$id ORDER BY seq"; cmd.Parameters.AddWithValue("$id", chat.Id);
+        using var cmd = db.CreateCommand(); cmd.CommandText = "SELECT m.id,m.role,m.text,m.tool_id,m.seq,d.json,m.timestamp,m.automated FROM messages m LEFT JOIN message_details d ON d.message_id=m.id WHERE chat_id=$id ORDER BY seq"; cmd.Parameters.AddWithValue("$id", chat.Id);
         using var r = cmd.ExecuteReader();
-        while (r.Read()) chat.Messages.Add(new() { Provider = chat.Provider, Id = r.GetString(0), Role = r.GetString(1), Text = r.GetString(2), ToolId = r.IsDBNull(3) ? null : r.GetString(3), Sequence = r.GetInt32(4), Timestamp = r.IsDBNull(6) ? null : DateTimeOffset.Parse(r.GetString(6), System.Globalization.CultureInfo.InvariantCulture), Subagent = r.IsDBNull(5) ? null : JsonSerializer.Deserialize(r.GetString(5), StoreJsonContext.Default.SubagentInfo) });
+        while (r.Read()) chat.Messages.Add(new() { Provider = chat.Provider, Id = r.GetString(0), Role = r.GetString(1), Text = r.GetString(2), ToolId = r.IsDBNull(3) ? null : r.GetString(3), Sequence = r.GetInt32(4), Automated = r.GetBoolean(7), Timestamp = r.IsDBNull(6) ? null : DateTimeOffset.Parse(r.GetString(6), System.Globalization.CultureInfo.InvariantCulture), Subagent = r.IsDBNull(5) ? null : JsonSerializer.Deserialize(r.GetString(5), StoreJsonContext.Default.SubagentInfo) });
         r.Close();
         chat.HistoryLoaded = true; chat.NextSequence = chat.Messages.Count == 0 ? 0 : chat.Messages.Max(m => m.Sequence) + 1;
         foreach (var m in chat.Messages)
@@ -152,7 +154,7 @@ public sealed class Store : IDisposable
                 limit = HistoryWindow.MaxMessages;
             }
             using var command = connection.CreateCommand();
-            command.CommandText = "SELECT m.id,m.role,m.text,m.tool_id,m.seq,a.json,s.value,d.json,m.timestamp FROM messages m LEFT JOIN attachments a ON a.owner_id=m.id LEFT JOIN settings s ON s.key='providerMessage:'||m.id LEFT JOIN message_details d ON d.message_id=m.id WHERE m.chat_id=$id AND ($tool IS NULL OR m.tool_id=$tool) AND ($before IS NULL OR m.seq" + (newer ? ">" : "<") + "$before) AND ($end IS NULL OR m.seq" + (newer ? "<=" : ">=") + "$end) ORDER BY m.seq " + (newer ? "ASC" : "DESC") + " LIMIT $limit";
+            command.CommandText = "SELECT m.id,m.role,m.text,m.tool_id,m.seq,a.json,s.value,d.json,m.timestamp,m.automated FROM messages m LEFT JOIN attachments a ON a.owner_id=m.id LEFT JOIN settings s ON s.key='providerMessage:'||m.id LEFT JOIN message_details d ON d.message_id=m.id WHERE m.chat_id=$id AND ($tool IS NULL OR m.tool_id=$tool) AND ($before IS NULL OR m.seq" + (newer ? ">" : "<") + "$before) AND ($end IS NULL OR m.seq" + (newer ? "<=" : ">=") + "$end) ORDER BY m.seq " + (newer ? "ASC" : "DESC") + " LIMIT $limit";
             command.Parameters.AddWithValue("$end", (object?)end ?? DBNull.Value);
             command.Parameters.AddWithValue("$tool", (object?)toolId ?? DBNull.Value);
             command.Parameters.AddWithValue("$id", id); command.Parameters.AddWithValue("$before", (object?)before ?? DBNull.Value); command.Parameters.AddWithValue("$limit", limit);
@@ -160,7 +162,7 @@ public sealed class Store : IDisposable
             while (reader.Read())
             {
                 token.ThrowIfCancellationRequested();
-                var message = new Message { Id = reader.GetString(0), Role = reader.GetString(1), Text = reader.GetString(2), ToolId = reader.IsDBNull(3) ? null : reader.GetString(3), Sequence = reader.GetInt32(4), Timestamp = reader.IsDBNull(8) ? null : DateTimeOffset.Parse(reader.GetString(8), System.Globalization.CultureInfo.InvariantCulture), Provider = provider };
+                var message = new Message { Id = reader.GetString(0), Role = reader.GetString(1), Text = reader.GetString(2), ToolId = reader.IsDBNull(3) ? null : reader.GetString(3), Sequence = reader.GetInt32(4), Automated = reader.GetBoolean(9), Timestamp = reader.IsDBNull(8) ? null : DateTimeOffset.Parse(reader.GetString(8), System.Globalization.CultureInfo.InvariantCulture), Provider = provider };
                 if (!reader.IsDBNull(5)) foreach (var attachment in JsonSerializer.Deserialize(reader.GetString(5), StoreJsonContext.Default.AttachmentArray) ?? []) message.Attachments.Add(attachment);
                 message.ProviderMessageId = reader.IsDBNull(6) ? null : reader.GetString(6);
                 message.Subagent = reader.IsDBNull(7) ? null : JsonSerializer.Deserialize(reader.GetString(7), StoreJsonContext.Default.SubagentInfo);
@@ -289,8 +291,8 @@ public sealed class Store : IDisposable
         if (savedMessages.TryGetValue(m.Id, out var saved) && saved.Message.TryGetTarget(out var target) && ReferenceEquals(target, m) && saved.Revision == m.Revision) { SaveAttachments(m.Id, m.Attachments); return; }
         if (m.Sequence < 0) m.Sequence = c.NextSequence++;
         c.NextSequence = Math.Max(c.NextSequence, m.Sequence + 1);
-        const string sql = "INSERT INTO messages(id,chat_id,role,text,tool_id,seq,timestamp) VALUES($id,$chat,$role,$text,$tool,$seq,$timestamp) ON CONFLICT(id) DO UPDATE SET text=$text";
-        (string, object?)[] args = [("$id", m.Id), ("$chat", c.Id), ("$role", m.Role), ("$text", m.Text), ("$tool", m.ToolId), ("$seq", m.Sequence), ("$timestamp", m.Timestamp?.ToString("O"))];
+        const string sql = "INSERT INTO messages(id,chat_id,role,text,tool_id,seq,timestamp,automated) VALUES($id,$chat,$role,$text,$tool,$seq,$timestamp,$automated) ON CONFLICT(id) DO UPDATE SET text=$text";
+        (string, object?)[] args = [("$id", m.Id), ("$chat", c.Id), ("$role", m.Role), ("$text", m.Text), ("$tool", m.ToolId), ("$seq", m.Sequence), ("$timestamp", m.Timestamp?.ToString("O")), ("$automated", m.Automated)];
         if (writer is not null) writer.Enqueue(connection => ExecuteOn(connection, sql, args), "message:" + m.Id);
         else Execute(sql, args);
         if (m.Subagent is { } subagent)

@@ -74,7 +74,7 @@ internal sealed class PullRequestWaits(Store store, IList<Workspace> workspaces,
                         if (state is "CLOSED" or "MERGED") { urls.Remove(url); Save(chat, urls); continue; }
                         if (state != "OPEN" || Completed(result) is not { } completed) continue;
                         if (send is null && runtime(chat, owner) is ({ IsPreparing: true } or { IsConfiguring: true })) continue;
-                        var input = new PendingInput($"GitHub checks finished for {url} at commit {completed.Head} ({(completed.Passed ? "passed" : "not all passed")}). Recheck the current PR head and repository gates. Continue the original task only within the user's existing authorization; this notification does not authorize a merge or deployment.", []);
+                        var input = new PendingInput($"GitHub checks finished for {url} at commit {completed.Head} ({(completed.Passed ? "passed" : "not all passed")}). Recheck the current PR head and repository gates. Continue the original task only within the user's existing authorization; this notification does not authorize a merge or deployment.", []) { Automated = true };
                         chat.QueuedInputs.Add(input);
                         store.Save(chat);
                         urls.Remove(url); Save(chat, urls);
