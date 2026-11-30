@@ -14,6 +14,8 @@ public static class Program
         Usage: vh [--host NAME] [--json] <command> [arguments]
 
         Chats
+          wait-for-hook NAME [--cancel] Resume this chat when a local integration signals NAME
+          signal-hook NAME              Deliver a named event to the local app
           status                       Overview: running chats and anything waiting for you
           workspaces                   List workspaces
           workspaces add PATH [--name NAME] [--distro DISTRO]
@@ -78,6 +80,28 @@ public static class Program
         return 0;
     }
 
+    private static async Task<int> Hook(Arguments args, string command, string? hostName, bool json)
+    {
+        if (hostName is not null) throw new UsageException("Hooks require the local CLI.");
+        var wait = command == "wait-for-hook";
+        var cancel = wait && args.Flag("--cancel");
+        var id = args.Required("NAME");
+        if (args.Next() is not null) throw new UsageException("Expected one hook name.");
+        var request = new JsonObject { ["method"] = wait ? "hook/wait" : "hook/signal", ["hook"] = id, ["cancel"] = cancel };
+        if (wait)
+        {
+            var chat = Environment.GetEnvironmentVariable("VIBE_HARDER_CHAT_ID");
+            if (string.IsNullOrWhiteSpace(chat)) throw new IOException("Run wait-for-hook from a Vibe Harder agent chat.");
+            request["chatId"] = chat;
+        }
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        var result = await CliPipe.Request(CliPipe.DataDirectory, request, timeout.Token);
+        if (json) return Print(result);
+        Console.WriteLine(wait ? cancel ? $"Stopped waiting for {id}." : $"Waiting for hook {id}. End this turn now."
+            : $"Hook {id} matched {result?["matchedChats"]} chats.");
+        return 0;
+    }
+
     public static async Task<int> Main(string[] args)
     {
         Console.OutputEncoding = Encoding.UTF8;
@@ -96,6 +120,7 @@ public static class Program
         if (command == "hosts") return Hosts(json);
         if (command == "pair") { var deviceName = args.Option("--name"); return await Pair(args.Required("ADDRESS"), deviceName); }
         if (command == "unpair") return Unpair(args.Required("NAME"));
+        if (command is "wait-for-hook" or "signal-hook") return await Hook(args, command, hostName, json);
         if (command is "wait-for-pr" or "wait-for-run") return await RegisterWait(args, command, hostName, json);
         await using var client = await Client.Open(hostName);
         switch (command)

@@ -67,14 +67,18 @@ public sealed class SessionService(Store store, IList<Workspace> workspaces, ILi
     }
     internal PullRequestWaits PullRequestWaits { get; } = new(store, workspaces, chats, runtime);
 
+    private HookWaits Hooks { get; } = new(store, workspaces, chats, runtime);
+
     public async Task<JsonNode?> HandleLocal(JsonObject request)
     {
         var method = request["method"]?.GetValue<string>();
-        if (method is not ("pr/wait" or "run/wait")) return await Handle(request);
+        if (method is not ("pr/wait" or "run/wait" or "hook/wait" or "hook/signal")) return await Handle(request);
         string Text(string key) => request[key]?.GetValue<string>() ?? "";
         var cancel = request["cancel"]?.GetValue<bool>() == true;
         JsonObject result;
-        if (method == "pr/wait") result = PullRequestWaits.Set(Text("chatId"), Text("repository"), Text("number"), cancel);
+        if (method == "hook/signal") return await Hooks.Signal(Text("hook"));
+        if (method == "hook/wait") result = Hooks.Set(Text("chatId"), Text("hook"), cancel);
+        else if (method == "pr/wait") result = PullRequestWaits.Set(Text("chatId"), Text("repository"), Text("number"), cancel);
         else
         {
             var run = await Schedules.SetRunWait(Text("chatId"), Text("url"), Text("runId"), cancel);
@@ -98,6 +102,7 @@ public sealed class SessionService(Store store, IList<Workspace> workspaces, ILi
     {
         string Text(string key) => request[key]?.GetValue<string>() ?? "";
         var method = Text("method");
+        if (method.StartsWith("hook/", StringComparison.Ordinal)) throw new IOException("Hooks require the local CLI.");
         if (method.StartsWith("terminal/", StringComparison.Ordinal)) return await terminals.Handle(request);
         if (method == "locations") return new JsonObject { ["distros"] = new JsonArray((await Hosts.Distros()).Select(d => (JsonNode)JsonValue.Create(d)!).ToArray()) };
         if (method == "directory/create")
