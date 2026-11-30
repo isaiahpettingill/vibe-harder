@@ -27,14 +27,37 @@ public sealed partial class ChatRuntime
         return content;
     }
 
-    private string AttachmentPath(Attachment attachment)
+    private async Task SaveToolImages(AcpToolCall call, JsonElement update)
+    {
+        foreach (var block in ToolOutputImages.Blocks(update).Take(16))
+        {
+            if (call.ImageFiles.Count >= 8 || lifetime.IsCancellationRequested) return;
+            if (ToolOutputImages.Read(block) is not { } image) continue;
+            try
+            {
+                var saved = await Task.Run(() =>
+                {
+                    var bytes = AttachmentFiles.Bytes(image);
+                    if (!ToolOutputImages.HasImageHeader(image.MimeType, bytes)) return default;
+                    var hash = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(bytes));
+                    if (call.ImageFiles.ContainsKey(hash)) return default;
+                    return (Hash: hash, Path: AttachmentPath(image, bytes));
+                }, lifetime.Token);
+                if (saved.Hash is not null && saved.Path is not null) call.ImageFiles.TryAdd(saved.Hash, saved.Path);
+            }
+            catch (Exception error) when (error is IOException or UnauthorizedAccessException or FormatException or OperationCanceledException)
+            { if (!lifetime.IsCancellationRequested) AppDiagnostics.Record("Save generated tool image", error); }
+        }
+    }
+
+    private string AttachmentPath(Attachment attachment, byte[]? decoded = null)
     {
         if (!workspace.IsWsl && AttachmentFiles.LocalPath(attachment) is { } local) return local;
-        if (!workspace.IsWsl) return AttachmentFiles.WriteCopy(attachment);
+        if (!workspace.IsWsl) return AttachmentFiles.WriteCopy(attachment, decoded);
         var linux = "/tmp/vibe-harder/attachments/" + Guid.NewGuid().ToString("N")[..12] + "/" + AttachmentFiles.SafeName(attachment.Name);
         var windows = @"\\wsl.localhost\" + workspace.Distro + linux.Replace('/', '\\');
         Directory.CreateDirectory(Path.GetDirectoryName(windows)!);
-        File.WriteAllBytes(windows, AttachmentFiles.Bytes(attachment));
+        File.WriteAllBytes(windows, decoded ?? AttachmentFiles.Bytes(attachment));
         return linux;
     }
 }

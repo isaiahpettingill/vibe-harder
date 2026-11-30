@@ -9,6 +9,32 @@ public class AttachmentDeliveryTests
     private static string Fixture(string log, string flags) => "node \"" + Path.Combine(AppContext.BaseDirectory, "fake-acp.mjs") + "\" \"--prompt-log=" + log + "\" " + flags;
     private static readonly byte[] Png = Convert.FromBase64String("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=");
 
+    [Trait("Category", "Integration")]
+    [AvaloniaTheory]
+    [InlineData("raw")]
+    [InlineData("content")]
+    public async Task GeneratedToolImageIsAvailableAsAFileInsteadOfBase64(string source)
+    {
+        using var store = new Store(Directory.CreateTempSubdirectory("tool-image-").FullName);
+        var workspace = new Workspace("w", "Test", store.DirectoryPath); store.Save(workspace);
+        var chat = new Chat { WorkspaceId = workspace.Id }; store.Save(chat);
+        var command = "node \"" + Path.Combine(AppContext.BaseDirectory, "fake-acp.mjs") + "\"";
+        await using var runtime = new ChatRuntime(chat, workspace, store, command);
+        var token = TestContext.Current.CancellationToken;
+        await runtime.Send("tool-image:" + source, []).WaitAsync(TimeSpan.FromSeconds(15), token);
+        var tool = Assert.Single(chat.Messages.Where(message => message.Role == "tool"));
+        var match = System.Text.RegularExpressions.Regex.Match(tool.Text, @"\[Generated image\]\(<([^>]+)>\)");
+        Assert.True(match.Success, tool.Text);
+        var path = FileLinks.Resolve(match.Groups[1].Value, workspace);
+        var expected = Convert.FromBase64String("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVQIHWP4z8DwHwAFgAI/ScLbtAAAAABJRU5ErkJggg==");
+        try
+        {
+            Assert.Equal(expected, await File.ReadAllBytesAsync(path, token));
+            Assert.DoesNotContain(Convert.ToBase64String(expected), tool.Text);
+        }
+        finally { Directory.Delete(Path.GetDirectoryName(path)!, true); }
+    }
+
     [Trait("Category", "CI")]
     [Theory]
     [InlineData("input.bin", "YQBi", "application/octet-stream", "blob")]

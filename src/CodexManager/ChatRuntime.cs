@@ -790,6 +790,8 @@ public sealed partial class ChatRuntime(Chat chat, Workspace workspace, Store st
             // Updates carry only what changed; merge into the call's state and render all of it.
             if (id is null || !toolCalls.TryGetValue(id, out var call)) call = message.Text.Length == 0 ? new AcpToolCall() : AcpToolCall.FromText(message.Text);
             call.Merge(update);
+            await SaveToolImages(call, update);
+            if (lifetime.IsCancellationRequested) return;
             if (!replaying && call.UpdatedGitHubIssues() is { } issueCommand && trackedIssueCalls.Add(id + ":" + issueCommand.Number + ":" + string.Join(";", issueCommand.Urls))) _ = ChatIssues.Track(store, chat, workspace, issueCommand, () => { IssuesChanged?.Invoke(); Changed?.Invoke(); }, lifetime.Token);
             foreach (var pullRequest in call.CreatedGitHubPullRequests())
             {

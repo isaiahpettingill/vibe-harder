@@ -24,6 +24,7 @@ public sealed class AcpToolCall
     public int? ExitCode { get; private set; }
     private readonly StringBuilder output = new();
     private bool outputTrimmed;
+    internal Dictionary<string, string> ImageFiles { get; } = [];
 
     public static AcpToolCall FromText(string text)
     {
@@ -144,6 +145,11 @@ public sealed class AcpToolCall
             details.Append(Fence((outputTrimmed ? "…\n" : "") + output.ToString().TrimEnd('\n'), "console"));
         }
         if (details.Length == 0 && RawOutput.Length > 0) details.Append(RawOutput);
+        foreach (var path in ImageFiles.Values)
+        {
+            if (details.Length > 0) details.Append("\n\n");
+            details.Append("[Generated image](<").Append(Uri.EscapeDataString(path).Replace("%2F", "/").Replace("%5C", "/").Replace("%3A", ":")).Append(">)");
+        }
         if (TaskSummary is { Length: > 0 } summary) details.Insert(0, "*" + summary.Replace("*", "\\*") + "*" + (details.Length > 0 ? "\n\n" : ""));
         if (ExitCode is { } code and not 0 && Status != "failed") details.Append($"\n\n*exit code {code}*");
         var input = heading == Title || Input.Length > 0 ? Input : "\n\n```\n" + Title + "\n```";
@@ -186,17 +192,22 @@ public sealed class AcpToolCall
         JsonValueKind.Null or JsonValueKind.Undefined => "",
         JsonValueKind.String => rawOutput.GetString() ?? "",
         // MCP results: show their text and error message rather than the JSON envelope.
-        JsonValueKind.Object when rawOutput.TryGetProperty("result", out var result) || rawOutput.TryGetProperty("error", out _) => McpText(rawOutput),
+        JsonValueKind.Object when rawOutput.TryGetProperty("result", out _) || rawOutput.TryGetProperty("error", out _) || ToolOutputImages.Array(rawOutput, "content") is not null => McpText(rawOutput),
         _ => rawOutput.GetRawText()
     };
     private static string McpText(JsonElement output)
     {
         var text = new StringBuilder();
-        if (output.TryGetProperty("result", out var result) && result.ValueKind == JsonValueKind.Object && result.TryGetProperty("content", out var items) && items.ValueKind == JsonValueKind.Array)
+        var result = output.TryGetProperty("result", out var wrapped) ? wrapped : output;
+        var hasImage = false;
+        if (ToolOutputImages.Array(result, "content") is { } items)
             foreach (var item in items.EnumerateArray())
-                if (item.ValueKind == JsonValueKind.Object && item.TryGetProperty("text", out var value) && value.ValueKind == JsonValueKind.String) text.Append(value.GetString()).Append('\n');
+            {
+                if (ToolOutputImages.IsImage(item)) hasImage = true;
+                else if (item.ValueKind == JsonValueKind.Object && item.TryGetProperty("text", out var value) && value.ValueKind == JsonValueKind.String) text.Append(value.GetString()).Append('\n');
+            }
         if (output.TryGetProperty("error", out var error) && error.ValueKind == JsonValueKind.Object && error.TryGetProperty("message", out var message)) text.Append("Error: ").Append(message.GetString());
-        return text.Length > 0 ? text.ToString().TrimEnd() : output.GetRawText();
+        return text.Length > 0 ? text.ToString().TrimEnd() : hasImage ? "" : output.GetRawText();
     }
 
     // AIR sends one Git patch per file; standard ACP sends the old and new text.

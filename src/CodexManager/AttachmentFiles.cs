@@ -72,7 +72,7 @@ public static class AttachmentFiles
     }
     public static byte[] Bytes(Attachment attachment) =>
         attachment.Binary || attachment.IsImage ? Convert.FromBase64String(attachment.Data) : new UTF8Encoding(false).GetBytes(attachment.Data);
-    public static string WriteCopy(Attachment attachment)
+    public static string WriteCopy(Attachment attachment, byte[]? decoded = null)
     {
         if (opened.TryGetValue(attachment, out var existing) && File.Exists(existing.Path)) return existing.Path;
         var directory = Path.Combine(Path.GetTempPath(), "VibeHarder", "attachments", Guid.NewGuid().ToString("N")[..12]);
@@ -80,7 +80,7 @@ public static class AttachmentFiles
         Directory.CreateDirectory(directory);
         try
         {
-            if (attachment.Binary || attachment.IsImage) File.WriteAllBytes(path, Convert.FromBase64String(attachment.Data));
+            if (attachment.Binary || attachment.IsImage) File.WriteAllBytes(path, decoded ?? Convert.FromBase64String(attachment.Data));
             else File.WriteAllText(path, attachment.Data);
         }
         catch { Directory.Delete(directory, recursive: true); throw; }

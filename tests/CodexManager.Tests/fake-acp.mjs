@@ -67,6 +67,15 @@ createInterface({input:process.stdin}).on('line',line=>{
    } else update('REPLAY SHOULD NOT DUPLICATE');
    response(m.id,process.argv.includes('--config')?{configOptions}:{});break;
   case 'session/prompt':
+   if(m.params.prompt[0]?.text?.startsWith('tool-image:')) {
+    const data = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVQIHWP4z8DwHwAFgAI/ScLbtAAAAABJRU5ErkJggg==';
+    const image = {type:'image', mimeType:'image/png', data};
+    const send = update => emit({jsonrpc:'2.0',method:'session/update',params:{sessionId:activeSession,update:{toolCallId:'image',...update}}});
+    send({sessionUpdate:'tool_call',title:'Generate image',status:'in_progress'});
+    send({sessionUpdate:'tool_call_update',status:'completed',...(m.params.prompt[0].text.endsWith('raw')
+      ? {rawOutput:{result:{content:[image]}}} : {content:[{type:'content',content:image}]})});
+    response(m.id,{stopReason:'end_turn'}); break;
+   }
    if(['usage-report','usage-report-late'].includes(m.params.prompt[0]?.text)) {
      const report=()=>emit({jsonrpc:'2.0',method:'session/update',params:{sessionId:activeSession,update:{sessionUpdate:'usage_update',used:123,size:1000,cost:{amount:1.25,currency:'USD'}}}});
      update('Finished');
