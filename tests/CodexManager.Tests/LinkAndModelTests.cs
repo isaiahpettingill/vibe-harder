@@ -11,6 +11,26 @@ namespace CodexManager.Tests;
 public class LinkAndModelTests
 {
     [Trait("Category", "CI")]
+    [AvaloniaTheory]
+    [InlineData("Read [the docs](<https://example.com/a> \"Title\").")]
+    [InlineData("See [the issue][ref].\n\n[ref]: https://example.com/issues/42")]
+    public async Task CopyMessagePreservesLinkSource(string text)
+    {
+        var markdown = new ChatMarkdown { Text = text };
+        var window = new Window { Content = markdown }; window.Show();
+        try
+        {
+            var item = markdown.ContextMenu!.Items.OfType<MenuItem>().Single(item => item.Name == "CopyMessageMarkdown");
+            item.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+            using var data = await window.Clipboard!.TryGetDataAsync();
+            Assert.NotNull(data);
+            Assert.Equal(text, await data.TryGetTextAsync());
+            Assert.Equal(new[] { Avalonia.Input.DataFormat.Text }, data.Formats);
+        }
+        finally { window.Close(); }
+    }
+
+    [Trait("Category", "CI")]
     [Theory]
     [InlineData("folder with spaces", true, true, true, "custom folder")]
     [InlineData("default folder", true, false, true, "system folder")]

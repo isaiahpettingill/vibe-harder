@@ -56,7 +56,9 @@ public sealed class ChatMarkdown : MarkdownScrollViewer
         touchSelection = new TouchSelection(this);
         var copy = new MenuItem { Header = "Copy selection with formatting" };
         copy.Click += async (_, _) => await Copy(true);
-        ContextMenu = new ContextMenu { ItemsSource = new[] { copy } };
+        var copyMessage = new MenuItem { Name = "CopyMessageMarkdown", Header = "Copy message as Markdown" };
+        copyMessage.Click += async (_, _) => await Copy();
+        ContextMenu = new ContextMenu { ItemsSource = new[] { copy, copyMessage } };
     }
     private void Refresh()
     {
@@ -370,14 +372,15 @@ public sealed class ChatMarkdown : MarkdownScrollViewer
     }
     public async Task Copy(bool selection = false)
     {
-        if (!selection) FlushRender();
-        if (TopLevel.GetTopLevel(this)?.Clipboard is not { } clipboard || Document is not { } document) return;
-        var selected = selection ? SelectedText() : "";
+        if (TopLevel.GetTopLevel(this)?.Clipboard is not { } clipboard) return;
+        if (!selection) { await clipboard.SetTextAsync(Text); return; }
+        if (Document is not { } document) return;
+        var selected = SelectedText();
         var plainSelection = this.GetVisualDescendants().OfType<SelectableTextBlock>().FirstOrDefault(b => !string.IsNullOrEmpty(b.SelectedText));
-        if (selection && plainSelection is not null)
+        if (plainSelection is not null)
         { selected = plainSelection.SelectedText; await RichClipboard.Set(clipboard, selected, "<pre><code>" + Encode(selected) + "</code></pre>"); return; }
-        if (selection && string.IsNullOrEmpty(selected)) return;
-        await RichClipboard.Set(clipboard, selection ? selected : Text, Html(document, selection, selected));
+        if (string.IsNullOrEmpty(selected)) return;
+        await RichClipboard.Set(clipboard, selected, Html(document, true, selected));
     }
     internal string SelectedText()
     {

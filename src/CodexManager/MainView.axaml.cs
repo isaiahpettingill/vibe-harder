@@ -1220,6 +1220,14 @@ public partial class MainView : UserControl
         if (AgentRuleLinks.Desktop)
         {
             panel.Children.Add(DirectoryLinkSettings.Create(store, ApplyChange));
+            var hideIssues = new CheckBox { Name = "HideChatIssues", Content = "Hide GitHub issues in chats", IsChecked = store.Setting(HideIssuesKey) == "1" };
+            hideIssues.IsCheckedChanged += (_, _) => ApplyChange(() =>
+            {
+                store.Setting(HideIssuesKey, hideIssues.IsChecked == true ? "1" : "0");
+                UpdateIssuePane();
+                foreach (var view in remoteViews.Values) view.RefreshIssueVisibility();
+            });
+            panel.Children.Add(hideIssues);
             panel.Children.Add(CreateAgentRuleSetting(ApplyChange));
         }
         var syntax = new CheckBox { Name = "SyntaxHighlighting", Content = "Syntax highlighting in code blocks", IsChecked = store.Setting("syntaxHighlighting") != "0" };

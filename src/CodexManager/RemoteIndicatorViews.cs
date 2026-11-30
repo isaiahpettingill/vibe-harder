@@ -27,7 +27,7 @@ internal static class RemoteIndicatorViews
         }
     }
 
-    internal static void ShowGitHub(StackPanel rows, JsonNode? summary, Func<Uri, Task> open)
+    internal static void ShowGitHub(StackPanel rows, JsonNode? summary, Func<Uri, Task> open, bool hideIssues = false)
     {
         rows.Children.Clear();
         if (summary is null) return;
@@ -35,8 +35,9 @@ internal static class RemoteIndicatorViews
             Add(url, "Waiting for checks · " + url["https://github.com/".Length..].Replace("/pull/", " #", StringComparison.Ordinal), AppIcons.Create("schedule"));
         foreach (var pr in RemoteChatIndicators.PullRequests(summary))
             Add(pr.Url, Title(pr.Url, pr.Title), MainView.PullRequestIcon(pr));
-        foreach (var issue in RemoteChatIndicators.Issues(summary))
-            Add(issue.Url, Title(issue.Url, issue.Title), AppIcons.Create(issue.State == "CLOSED" ? "issue-closed" : "issue-opened"));
+        if (!hideIssues)
+            foreach (var issue in RemoteChatIndicators.Issues(summary))
+                Add(issue.Url, Title(issue.Url, issue.Title), AppIcons.Create(issue.State == "CLOSED" ? "issue-closed" : "issue-opened"));
 
         static string Title(string url, string title) => "#" + url[(url.LastIndexOf('/') + 1)..] + " · " + title;
         void Add(string url, string title, Control icon)

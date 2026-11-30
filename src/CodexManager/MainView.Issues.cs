@@ -8,6 +8,7 @@ namespace CodexManager;
 public partial class MainView
 {
     private readonly System.Runtime.CompilerServices.ConditionalWeakTable<Message, object> scannedIssueTools = new();
+    internal const string HideIssuesKey = "hideChatIssues";
     private string issueSignature = "";
     private void UpdateIssuePane()
     {
@@ -22,7 +23,7 @@ public partial class MainView
                     foreach (var url in change.Urls) ChatIssues.Add(store, chat, url);
             }
         }
-        var requests = current?.Issues.Where(p => !p.Dismissed).ToArray() ?? [];
+        var requests = store.Setting(HideIssuesKey) == "1" ? [] : current?.Issues.Where(p => !p.Dismissed).ToArray() ?? [];
         var signature = current?.Id + "\n" + string.Join("\n", requests.Select(p => p.ToString()));
         if (signature == issueSignature) return;
         issueSignature = signature;
@@ -38,9 +39,9 @@ public partial class MainView
             ToolTip.SetTip(link, request.Url + (request.State == "CLOSED" ? " · Closed" : ""));
             link.Click += async (_, _) => { if (Launcher is { } launcher) await launcher.LaunchUriAsync(new Uri(request.Url)); };
             row.Children.Add(link);
-            if (request.State == "CLOSED" && current is { IsRemote: false } owner)
+            if (current is { IsRemote: false } owner)
             {
-                var dismiss = new IconButton { Icon = "remove", Label = "Dismiss closed issue" };
+                var dismiss = new IconButton { Icon = "remove", Label = "Hide issue" };
                 dismiss.Click += (_, _) => { ChatIssues.Dismiss(store, owner, request.Url); UpdateIssuePane(); };
                 Grid.SetColumn(dismiss, 1); row.Children.Add(dismiss);
             }

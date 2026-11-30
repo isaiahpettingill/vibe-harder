@@ -114,10 +114,10 @@ public class StoreTests
 
     [Trait("Category", "CI")]
     [Theory]
-    [InlineData("OPEN", true, false)]
+    [InlineData("OPEN", true, true)]
     [InlineData("CLOSED", true, true)]
     [InlineData("CLOSED", false, false)]
-    public void TrackedIssuesPersistAndDismissOnlyWhenClosed(string state, bool dismiss, bool expectedDismissed)
+    public void TrackedIssuesCanBeHiddenInEitherState(string state, bool dismiss, bool expectedDismissed)
     {
         using var store = new Store(Directory.CreateTempSubdirectory("issues-").FullName);
         var chat = new Chat { Id = "chat", WorkspaceId = "workspace" };

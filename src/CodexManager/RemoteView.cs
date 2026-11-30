@@ -92,15 +92,20 @@ public sealed partial class RemoteView : UserControl, IDisposable
     private readonly StackPanel githubIndicatorRows = new() { Name = "RemoteGitHubIndicators", Spacing = 2 };
     private ScrollViewer? githubIndicators;
     private string? indicatorSnapshot;
+    private JsonNode? indicatorSummary;
+    internal void RefreshIssueVisibility() => UpdateIndicators(indicatorSummary);
+
     private void UpdateIndicators(JsonNode? summary)
     {
-        var snapshot = summary is null ? null : string.Join("\n", new[] { "pullRequests", "issues", "pullRequestWaits", "scheduled", "scheduledSends" }.Select(key => summary[key]?.ToJsonString()));
+        indicatorSummary = summary;
+        var hideIssues = preferences?.Setting(MainView.HideIssuesKey) == "1";
+        var snapshot = summary is null ? null : hideIssues + "\n" + string.Join("\n", new[] { "pullRequests", "issues", "pullRequestWaits", "scheduled", "scheduledSends" }.Select(key => summary[key]?.ToJsonString()));
         if (snapshot == indicatorSnapshot) return;
         indicatorSnapshot = snapshot;
         RemoteIndicatorViews.ShowGitHub(githubIndicatorRows, summary, async uri =>
         {
             if (TopLevel.GetTopLevel(this)?.Launcher is { } launcher) await launcher.LaunchUriAsync(uri);
-        });
+        }, hideIssues);
         if (githubIndicators is not null) githubIndicators.IsVisible = githubIndicatorRows.Children.Count > 0;
         RemoteIndicatorViews.ShowScheduled(chatComposer, summary is null ? 0 : RemoteChatIndicators.ScheduledCount(summary),
             summary is null ? [] : RemoteChatIndicators.Scheduled(summary));

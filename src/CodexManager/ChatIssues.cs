@@ -43,13 +43,13 @@ public static class ChatIssues
         var index = chat.Issues.FindIndex(p => p.Url == url);
         if (index < 0 || state is not ("OPEN" or "CLOSED")) return;
         var previous = chat.Issues[index];
-        var updated = previous with { Title = title, State = state, Dismissed = state == "CLOSED" && previous.Dismissed };
+        var updated = previous with { Title = title, State = state };
         if (previous == updated) return;
         chat.Issues[index] = updated; Save(store, chat);
     }
     public static void Dismiss(Store store, Chat chat, string url)
     {
-        var index = chat.Issues.FindIndex(p => p.Url == url && p.State == "CLOSED");
+        var index = chat.Issues.FindIndex(p => p.Url == url && !p.Dismissed);
         if (index < 0) return;
         chat.Issues[index] = chat.Issues[index] with { Dismissed = true }; Save(store, chat);
     }
