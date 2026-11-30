@@ -396,8 +396,7 @@ public sealed class ChatMarkdown : MarkdownScrollViewer
             if (block.Selection is not { } range) continue;
             var rendered = block.GetSelectedText();
             if (rendered.Length == 0) continue;
-            var from = Math.Clamp(Math.Min(range.From, range.To), 0, block.Text.Length);
-            var to = Math.Clamp(Math.Max(range.From, range.To), from, block.Text.Length);
+            var (from, to) = CopyRange(block, range.From, range.To);
             var logical = block.Text[from..to];
             logicalBlocks.Add(logical);
             var index = selected.IndexOf(rendered, cursor, StringComparison.Ordinal);
@@ -407,14 +406,29 @@ public sealed class ChatMarkdown : MarkdownScrollViewer
         }
         return selected.Length == 0 ? string.Join("\n", logicalBlocks) : selected;
     }
+    // The renderer records the leading index even when the pointer hits the trailing half of a glyph.
+    // Include its trailing length when translating the selection to clipboard text.
+    private static (int From, int To) CopyRange(CTextBlock block, int from, int to)
+    {
+        from += BeginSelection(block) is { } begin ? TrailingLength(begin) : 0;
+        to += EndSelection(block) is { } end ? TrailingLength(end) : 0;
+        return (Math.Clamp(Math.Min(from, to), 0, block.Text.Length), Math.Clamp(Math.Max(from, to), 0, block.Text.Length));
+    }
+
+    [System.Runtime.CompilerServices.UnsafeAccessor(System.Runtime.CompilerServices.UnsafeAccessorKind.Field, Name = "_beginSelect")]
+    private static extern ref ColorTextBlock.Avalonia.TextPointer? BeginSelection(CTextBlock block);
+    [System.Runtime.CompilerServices.UnsafeAccessor(System.Runtime.CompilerServices.UnsafeAccessorKind.Field, Name = "_endSelect")]
+    private static extern ref ColorTextBlock.Avalonia.TextPointer? EndSelection(CTextBlock block);
+    [System.Runtime.CompilerServices.UnsafeAccessor(System.Runtime.CompilerServices.UnsafeAccessorKind.Method, Name = "get_TrailingLength")]
+    private static extern int TrailingLength(ColorTextBlock.Avalonia.TextPointer pointer);
+
     public string ExportHtml() => Document is { } document ? Html(document, false, "") : "";
     private static string Html(DocumentElement element, bool selection, string selected)
     {
         if (element.Control is CTextBlock block)
         {
             if (selection && block.Selection is null) return "";
-            var from = selection ? Math.Min(block.Selection!.From, block.Selection.To) : 0;
-            var to = selection ? Math.Max(block.Selection!.From, block.Selection.To) : int.MaxValue;
+            var (from, to) = selection ? CopyRange(block, block.Selection!.From, block.Selection.To) : (0, int.MaxValue);
             var offset = 0;
             return $"<p style=\"font-family:{Encode(block.FontFamily.Name)};font-size:{block.FontSize}px\">" + string.Concat(block.Content.Select(i => Inline(i, from, to, ref offset))) + "</p>";
         }

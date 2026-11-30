@@ -12,6 +12,30 @@ public class LinkAndModelTests
 {
     [Trait("Category", "CI")]
     [AvaloniaTheory]
+    [InlineData("6E3F-AFE3")]
+    [InlineData("ABC-1234")]
+    public async Task CopySelectionIncludesTheTrailingHalfOfTheLastCharacter(string code)
+    {
+        var markdown = new ChatMarkdown { Text = $"`{code}`" };
+        var window = new Window { Content = markdown }; window.Show();
+        try
+        {
+            window.UpdateLayout();
+            var block = markdown.GetVisualDescendants().OfType<CTextBlock>().Single();
+            var y = block.Bounds.Height / 2;
+            var trailing = Enumerable.Range(1, (int)Math.Ceiling(block.Bounds.Width * 10))
+                .Select(i => (X: i / 10.0, Pointer: block.CalcuatePointerFrom(i / 10.0, y)))
+                .Last(hit => hit.Pointer.Index == code.Length - 1);
+            block.Select(block.GetBegin(), trailing.Pointer);
+            await markdown.Copy(selection: true);
+            using var data = await window.Clipboard!.TryGetDataAsync();
+            Assert.Equal(code, await data!.TryGetTextAsync());
+        }
+        finally { window.Close(); }
+    }
+
+    [Trait("Category", "CI")]
+    [AvaloniaTheory]
     [InlineData("Read [the docs](<https://example.com/a> \"Title\").")]
     [InlineData("See [the issue][ref].\n\n[ref]: https://example.com/issues/42")]
     public async Task CopyMessagePreservesLinkSource(string text)
