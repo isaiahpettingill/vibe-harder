@@ -153,14 +153,15 @@ public class ConfigurationTests
 
     [Trait("Category", "CI")]
     [Theory]
-    [InlineData(null)]
-    [InlineData("Debian")]
-    public void CodexBridgeUpgradesSavedShippedDefaultButPreservesCustomCommands(string? distro)
+    [InlineData(null, "npx -y @agentclientprotocol/codex-acp@1.11.0")]
+    [InlineData("Debian", "npx -y @agentclientprotocol/codex-acp@1.11.0")]
+    [InlineData(null, "npx -y @agentclientprotocol/codex-acp@latest --package @openai/codex@latest")]
+    public void CodexBridgeUpgradesSavedShippedDefaultButPreservesCustomCommands(string? distro, string previous)
     {
         using var store = new Store(Directory.CreateTempSubdirectory("codex-command-").FullName);
         var workspace = new Workspace("w", "Test", "/tmp", distro);
         var key = AgentProviders.CommandKey(AgentProvider.Codex, workspace.IsWsl);
-        store.Setting(key, "npx -y @agentclientprotocol/codex-acp@1.11.0");
+        store.Setting(key, previous);
         Assert.Equal(Hosts.DefaultAdapter, AgentProviders.Command(store, workspace, AgentProvider.Codex));
         Assert.Equal(Hosts.DefaultAdapter, store.Setting(key));
         const string custom = "my-wrapper npx -y @agentclientprotocol/codex-acp@1.11.0 --custom";
