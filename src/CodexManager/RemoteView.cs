@@ -278,6 +278,17 @@ public sealed partial class RemoteView : UserControl, IDisposable
     public event Action? WorkspaceNavigation;
     public event Action<string>? WorkspaceOpened;
     public string? SelectedChatId => chatId;
+    internal void BindPromptDocuments(PromptDocuments documents, Action<string> open) => documents.Bind(chatComposer, () =>
+    {
+        if (chatId is not { } id) return null;
+        var title = chatRows.FirstOrDefault(c => c?["id"]?.GetValue<string>() == id)?["title"]?.GetValue<string>() ?? host.Name;
+        return new($"remote:{host.Address}:{host.Port}:{id}", title,
+            () => chatId == id ? composer.Text : ReadDraft(id), text =>
+            {
+                WriteDraft(id, text);
+                if (chatId == id) { composer.Text = text; composer.CaretIndex = text.Length; }
+            }, () => open(id));
+    });
     public bool HasWorkspace => workspaces.SelectedItem is RemoteItem;
     public async Task Reorder(string scope, string source, string target, bool after)
     {
@@ -311,19 +322,17 @@ public sealed partial class RemoteView : UserControl, IDisposable
     public void SelectChat(string id, bool userInitiated = true)
     {
         if (chatRows.Any(c => c?["id"]?.GetValue<string>() == id && c["archived"]?.GetValue<bool>() == true)) return;
-        SaveBrowserDraft();
+        SaveCurrentDraft();
         messageRevisions.Clear(); timer.Interval = TimeSpan.FromMilliseconds(250);
         activateSelectedChat = userInitiated;
         // A page and scroll position saved while asleep belong to the previous chat; a notification
         // can switch chats before the view wakes.
         sleepingAnchor = null; sleepingPage = presentationSleeping ? messages : null;
         chatSearch.Close(); viewingHistory = false; output.ItemsSource = presentationSleeping ? null : messages; busy = false; preparing = true; queueJson = ""; queuedMessages.Children.Clear(); UpdateIndicators(null); availableCommands = []; UpdateSlashCommands(); chatId = id; messageProvider = null; UpdateSendAction(); if (connection is not null) _ = Call(new() { ["method"] = "read", ["chatId"] = id }); messages.Clear(); permissionsJson = ""; configJson = "";
-        if (OperatingSystem.IsBrowser())
-        {
-            restoringBrowserDraft = true;
-            try { composer.Text = BrowserPlatform.Read(BrowserDraftKey) ?? ""; }
-            finally { restoringBrowserDraft = false; }
-        }
+        restoringDraft = true;
+        try { composer.Text = ReadDraft(id); }
+        finally { restoringDraft = false; }
+        chatComposer.RefreshPromptDocuments?.Invoke();
         var owner = chatRows.FirstOrDefault(c => c?["id"]?.GetValue<string>() == id)?["workspaceId"]?.GetValue<string>();
         if (owner is not null) workspaces.SelectedItem = workspaces.Items.OfType<RemoteItem>().FirstOrDefault(w => w.Id == owner);
         if (userInitiated) RememberChat(id);
@@ -492,7 +501,7 @@ public sealed partial class RemoteView : UserControl, IDisposable
             catch (Exception error) { attachmentError.Text = "Could not attach files: " + error.Message; }
             finally { attach.IsEnabled = true; }
         };
-        composer.TextChanged += (_, _) => { UpdateSendAction(); UpdateSlashCommands(); SaveBrowserDraft(); };
+        composer.TextChanged += (_, _) => { UpdateSendAction(); UpdateSlashCommands(); SaveCurrentDraft(); };
         send.Click += async (_, _) => await SendOrStop();
         composer.ClipboardPaste = () => PasteClipboard(false);
         composer.AddHandler(KeyDownEvent, async (_, e) =>
@@ -686,12 +695,21 @@ public sealed partial class RemoteView : UserControl, IDisposable
         finally { openingTerminal = false; }
     }
     private bool HasDraft => !string.IsNullOrWhiteSpace(composer.Text) || attachments.Count > 0;
-    private bool restoringBrowserDraft;
-    private string BrowserDraftKey => "draft:" + host.Address + ":" + host.Port + ":" + chatId;
-    private void SaveBrowserDraft()
+    private bool restoringDraft;
+    private readonly Dictionary<string, string> localDrafts = [];
+    private string DraftKey(string id) => "draft:" + host.Address + ":" + host.Port + ":" + id;
+    private string ReadDraft(string id) => OperatingSystem.IsBrowser() ? BrowserPlatform.Read(DraftKey(id)) ?? ""
+        : preferences?.Setting(DraftKey(id)) ?? localDrafts.GetValueOrDefault(id) ?? "";
+    private void WriteDraft(string id, string text)
     {
-        if (!OperatingSystem.IsBrowser() || chatId is null || restoringBrowserDraft) return;
-        try { BrowserPlatform.Write(BrowserDraftKey, composer.Text ?? ""); }
+        if (OperatingSystem.IsBrowser()) BrowserPlatform.Write(DraftKey(id), text);
+        else if (preferences is not null) preferences.Setting(DraftKey(id), text);
+        else localDrafts[id] = text;
+    }
+    private void SaveCurrentDraft()
+    {
+        if (chatId is null || restoringDraft) return;
+        try { WriteDraft(chatId, composer.Text ?? ""); }
         catch (Exception error) { attachmentError.Text = "Could not save draft: " + error.Message; }
     }
     private void UpdateSendAction()
@@ -860,8 +878,8 @@ public sealed partial class RemoteView : UserControl, IDisposable
         finally { refreshing = false; }
         if (chats.SelectedItem is null)
         {
-            if (chatId is not null) SaveBrowserDraft();
-            chatId = null; busy = false; preparing = false; UpdateSendAction(); UpdateIndicators(null); queuedMessages.Children.Clear(); queueJson = ""; messages.Clear(); configs.Children.Clear(); approvals.Children.Clear();
+            if (chatId is not null) SaveCurrentDraft();
+            chatId = null; chatComposer.RefreshPromptDocuments?.Invoke(); busy = false; preparing = false; UpdateSendAction(); UpdateIndicators(null); queuedMessages.Children.Clear(); queueJson = ""; messages.Clear(); configs.Children.Clear(); approvals.Children.Clear();
             optionRows.Children.Clear(); chatComposer.OptionsSummary.IsVisible = false; CloseOptions(); configJson = "";
         }
         UpdateEmptyState();
@@ -920,7 +938,7 @@ public sealed partial class RemoteView : UserControl, IDisposable
     {
         var result = await Call(new() { ["method"] = "delete", ["chatId"] = id }) ?? throw new IOException("Could not delete chat. Reconnect and try again.");
         if (result["deleted"]?.GetValue<bool>() != true) throw new IOException("The host did not confirm deletion.");
-        if (chatId == id) { chatId = null; UpdateIndicators(null); messages.Clear(); messageRevisions.Clear(); busy = preparing = false; UpdateSendAction(); }
+        if (chatId == id) { chatId = null; chatComposer.RefreshPromptDocuments?.Invoke(); UpdateIndicators(null); messages.Clear(); messageRevisions.Clear(); busy = preparing = false; UpdateSendAction(); }
         await RefreshList();
         return result["warning"]?.GetValue<string>();
     }

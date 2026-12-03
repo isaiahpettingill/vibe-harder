@@ -121,6 +121,7 @@ public partial class MainView : UserControl
             RefreshRemoteSidebar(); return;
         }
         var view = new RemoteView(host, () => store.Setting("allowAllPermissions") == "1", () => { ShowFromTray(); OpenRemoteHost(host); }, store, remoteDownloads) { ShowTerminalButton = !remoteOnly, OpenRecentChat = workspaceId is null }; remoteView = view;
+        view.BindPromptDocuments(promptDocuments, id => OpenRemoteChat(host, id));
         view.OpenWorkspaceRequested += ShowWorkspaceChooser; remoteViews[host] = view; MobileTerminalButton.IsEnabled = true;
         view.SetConnectionCollapsed(store.Setting(RemoteCollapsedKey(host)) == "1");
         if (workspaceId is not null) view.SelectWorkspaceId(workspaceId);
@@ -175,6 +176,7 @@ public partial class MainView : UserControl
     public MainView(Store store, List<Workspace>? loadedWorkspaces = null, List<Chat>? loadedChats = null, bool remoteOnly = false)
     {
         this.store = store; this.remoteOnly = remoteOnly;
+        promptDocuments = new(store);
         InitializeAgentRuleEditing();
         InitializeComponent();
         InitializeDecisionClassifier();
@@ -184,6 +186,7 @@ public partial class MainView : UserControl
         OpenWorkspaceButton.Content = AppIcons.Label("add", "Open workspace");
         ArchiveViewButton.Content = AppIcons.Label("chevron-down", "Chats", trailing: true);
         ComposerHost.Content = chatComposer;
+        promptDocuments.Bind(chatComposer, CurrentPromptDocument);
         Composer.TextChanged += DraftChanged;
         SlashCommands.PointerReleased += SlashCommandClicked;
         chatComposer.AttachButton.Click += AttachFiles;
@@ -814,6 +817,11 @@ public partial class MainView : UserControl
         TranscriptPanel.SetShowProgress(MessageList, !viewingHistory && current is { Busy: true, NeedsPermission: false, NeedsLogin: false } && !ComposerLoading);
         var stop = ComposerShowsStop;
         chatComposer.ScheduleButton.IsEnabled = current is { IsRemote: false, Archived: false };
+        if (!ReferenceEquals(promptDocumentChat, current) || current?.Archived == true)
+        {
+            promptDocumentChat = current;
+            chatComposer.RefreshPromptDocuments?.Invoke();
+        }
         SendButton.Icon = ComposerLoading ? "connecting" : stop ? "stop" : "send";
         SendButton.Label = ComposerLoading ? "Queue message (Enter)" : stop ? "Stop" : current?.Busy == true ? "Queue message (Enter)" : "Send (Enter)";
         var runtime = current is null ? null : runtimes.GetValueOrDefault(current.Id);
@@ -1020,6 +1028,24 @@ public partial class MainView : UserControl
     // Send what the user saved if they edited an opened attachment (e.g. a long paste).
     private static Attachment[] OutgoingAttachments(Chat chat) => chat.Attachments.Select(AttachmentFiles.WithSavedEdits).ToArray();
     // The composer shared with the mobile view; its parts keep the names they had in XAML.
+    private Chat? promptDocumentChat;
+    private readonly PromptDocuments promptDocuments;
+    private PromptDocumentTarget? CurrentPromptDocument()
+    {
+        if (current is not { Archived: false, IsDeleting: false } chat) return null;
+        return new(chat.Id, chat.Title, () => ReferenceEquals(chat, current) ? Composer.Text : chat.Draft, text =>
+        {
+            if (chat.Archived || chat.IsDeleting) return;
+            chat.Draft = text;
+            if (ReferenceEquals(chat, current)) { Composer.Text = text; Composer.CaretIndex = text.Length; }
+            store.Save(chat);
+        }, () =>
+        {
+            if (chat.Archived || chat.IsDeleting) return;
+            if (chat.Remote is { } host && chat.RemoteId is { } id) OpenRemoteChat(host, id);
+            else OpenChatFromNotification(chat);
+        });
+    }
     private readonly ChatComposer chatComposer = new(remote: false, "Ask Codex… paste an image or drop a file");
     private ChatComposer ComposerBorder => chatComposer;
     internal Control? ComposerPart(string name) => chatComposer.Part(name);
