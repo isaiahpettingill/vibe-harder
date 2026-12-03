@@ -29,7 +29,7 @@ public sealed class ChatComposer : Border
     private CancellationTokenSource? listening;
     public IconButton SendButton { get; }
     public IconButton ScheduleButton { get; }
-    internal IconButton PopOutPrompt { get; } = new() { Name = "PopOutPrompt", Icon = "prompt-document", Label = "Open prompt in document editor" };
+    internal IconButton PopOutPrompt { get; } = new() { Name = "PopOutPrompt", Icon = "fullscreen", Label = "Open prompt in document editor", VerticalAlignment = VerticalAlignment.Top };
     internal StackPanel OpenPromptDocuments { get; } = new() { Spacing = 3 };
     internal ScrollViewer OpenPromptDocumentList { get; } = new() { IsVisible = false, MaxHeight = 120, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled };
     internal Action? RefreshPromptDocuments { get; set; }
@@ -84,15 +84,16 @@ public sealed class ChatComposer : Border
         DetachedFromVisualTree += (_, _) => SpeechInput.Changed -= SpeechChanged;
         SendButton = new IconButton { Name = remote ? "RemoteSend" : "SendButton", Icon = "send", Label = "Send", Classes = { "accent" } };
         ScheduleButton = new IconButton { Name = "ScheduleSend", Icon = "schedule", Label = "Schedule send", IsVisible = !remote && !OperatingSystem.IsAndroid() && !OperatingSystem.IsBrowser() };
-        var actions = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Bottom, Spacing = 2, Children = { SpeakButton, AttachButton, ScheduleButton, SendButton, PopOutPrompt } };
+        var actions = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Bottom, Spacing = 2, Children = { SpeakButton, AttachButton, ScheduleButton, SendButton } };
         Grid.SetColumn(actions, 1);
+        var prompt = new Grid { ColumnDefinitions = new("*,Auto"), Children = { Editor, WithColumn(PopOutPrompt, 1) } };
         OpenPromptDocumentList.Content = OpenPromptDocuments;
         Child = new StackPanel
         {
             Spacing = 6,
             Children =
             {
-                new SlashCommandOverlay(Editor, SlashCommands), QueuePanel, OpenPromptDocumentList, ScheduledPanel, AttachmentError, AttachmentList, Editor,
+                new SlashCommandOverlay(Editor, SlashCommands), QueuePanel, OpenPromptDocumentList, ScheduledPanel, AttachmentError, AttachmentList, prompt,
                 new Grid { ColumnDefinitions = new("*,Auto"), ColumnSpacing = 6, Children = { ConfigOptions, OptionsSummary, actions } }
             }
         };
