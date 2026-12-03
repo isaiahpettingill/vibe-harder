@@ -620,7 +620,7 @@ public sealed partial class ChatRuntime(Chat chat, Workspace workspace, Store st
                 !chat.Messages.Any(m => m.Sequence > user.Sequence && m.Role is "assistant" or "tool" && !string.IsNullOrWhiteSpace(m.Text)))
                 throw new IOException(await PiDiagnostics.ReadError(workspace, chat.SessionId!, user.Timestamp ?? DateTimeOffset.UtcNow)
                     ?? "Pi ended the turn without a response. The pi-acp adapter can suppress Pi errors. Check Pi's model and authentication in this workspace's environment; your message has been kept for retry.");
-            result = await ReviewCompletion(text, user.Sequence, result, Prompt, turn.Token);
+            result = await ReviewCompletion(user, result, Prompt, turn.Token);
             restoreDiracContext = false;
             if (restoreContext) store.Setting("restoreContext:" + chat.Id, "");
             chat.Status = result.TryGetProperty("stopReason", out var reason) && reason.GetString() == "cancelled" ? "Interrupted" : "Ready";

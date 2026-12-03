@@ -9,8 +9,8 @@ internal enum DecisionSource { Host, Remote, Acp }
 
 internal sealed record DecisionSettings(bool Enabled, DecisionSource Source, string Command, string Endpoint, AgentProvider Provider, string Model)
 {
-    internal const string DefaultCriteria = "Did the agent stop with part of the user's request unfinished when it could still take a concrete authorized step without new information or approval? Answer no if the user asked to stop or the agent described a genuine blocker.";
-    internal const string DefaultResumePrompt = "Check the user's original request against the work you actually completed. If requested work remains and you can take an authorized step now, do it and verify the result before replying. Respect the user's latest instruction, permissions, and real blockers. If the work is complete or blocked, state the result briefly.";
+    internal const string DefaultCriteria = "Did the agent stop with part of the latest user message unanswered or unfinished when it could still take a concrete authorized step without new information or approval? Answer no if the user asked to stop, the agent answered the question, or there is a genuine blocker.";
+    internal const string DefaultResumePrompt = "Check your response against the latest user message below. If it was only a question or a request for an explanation, answer it without taking action. If it requested work that remains unfinished and authorized, do it and verify the result. If the request is already satisfied or blocked, state the result briefly.";
     internal const string ResumePromptKey = "decisionResumePrompt";
     internal const int DefaultTimeout = 25, DefaultAttempts = 3, DefaultRequestLimit = 2400, DefaultResponseLimit = 5200, DefaultConfidence = 75;
     internal string Criteria { get; init; } = DefaultCriteria;

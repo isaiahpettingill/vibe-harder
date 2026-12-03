@@ -33,7 +33,12 @@ createInterface({input:process.stdin}).on('line',line=>{
    response(m.id,{});break;
   case '_session/steering':
    if(process.argv.includes('--detached')) {response(turn,{stopReason:'end_turn'});turn=null;response(m.id,{outcome:'startedNewTurn'});break;}
-   response(m.id,{outcome:turn?'injected':'promptRequired'});break;
+   response(m.id,{outcome:turn?'injected':'promptRequired'});
+   if(turn && process.argv.includes('--classifier-steering')) {
+    const id=turn;turn=null;
+    setTimeout(()=>{update('The connection timed out.');response(id,{stopReason:'end_turn'});},50);
+   }
+   break;
   case 'session/new':
    if(process.argv.includes('--commands')) emit({jsonrpc:'2.0',method:'session/update',params:{sessionId:'fixture-session',update:{sessionUpdate:'available_commands_update',availableCommands:[{name:'goal',description:'Set an objective',input:{hint:'objective'}},{name:'compact',description:'Compact history'}]}}});
    // Like adapters that list only some models at first and send the full list a moment later.
