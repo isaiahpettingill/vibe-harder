@@ -178,4 +178,6 @@ Model and thinking options use compact bottom-toolbar menus. Copy and collapse a
 
 `node tools/acp-history-check.mjs <codex|claude|opencode> [workspace] [WSL-distro]` checks the real ACP handshake and paginated history without creating a session or sending a prompt.
 
+Use the document icon at the far right of the composer to move the prompt text into a tabbed editor. On desktop it opens a separate, non-blocking window; on mobile it opens a popover. The draft row above the composer reopens or refocuses its tab, and the chat name on a tab takes you back to that chat. Press **Ctrl+S** (**Cmd+S** on macOS) or choose **Load into prompt** to put the edited text in that chat's composer without sending it. If you've written a different prompt in the meantime, it gets its own tab. Attachments stay in the composer.
+
 Type / at the start of the composer to open the floating command autocomplete. Up/Down select, Enter or Tab completes, and Escape or clicking outside dismisses it without sending or stopping a turn. Commands come from the current provider session. Paste images with Ctrl+V (Cmd+V on macOS), or drop files/images into either a local or remote composer; Ctrl+Shift+V pastes plain text.

@@ -29,6 +29,10 @@ public sealed class ChatComposer : Border
     private CancellationTokenSource? listening;
     public IconButton SendButton { get; }
     public IconButton ScheduleButton { get; }
+    internal IconButton PopOutPrompt { get; } = new() { Name = "PopOutPrompt", Icon = "prompt-document", Label = "Open prompt in document editor" };
+    internal StackPanel OpenPromptDocuments { get; } = new() { Spacing = 3 };
+    internal ScrollViewer OpenPromptDocumentList { get; } = new() { IsVisible = false, MaxHeight = 120, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled };
+    internal Action? RefreshPromptDocuments { get; set; }
     public event Action<Attachment>? OpenAttachment;
     public event Action<Attachment>? RemoveAttachment;
 
@@ -80,14 +84,15 @@ public sealed class ChatComposer : Border
         DetachedFromVisualTree += (_, _) => SpeechInput.Changed -= SpeechChanged;
         SendButton = new IconButton { Name = remote ? "RemoteSend" : "SendButton", Icon = "send", Label = "Send", Classes = { "accent" } };
         ScheduleButton = new IconButton { Name = "ScheduleSend", Icon = "schedule", Label = "Schedule send", IsVisible = !remote && !OperatingSystem.IsAndroid() && !OperatingSystem.IsBrowser() };
-        var actions = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Bottom, Spacing = 2, Children = { SpeakButton, AttachButton, ScheduleButton, SendButton } };
+        var actions = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Bottom, Spacing = 2, Children = { SpeakButton, AttachButton, ScheduleButton, SendButton, PopOutPrompt } };
         Grid.SetColumn(actions, 1);
+        OpenPromptDocumentList.Content = OpenPromptDocuments;
         Child = new StackPanel
         {
             Spacing = 6,
             Children =
             {
-                new SlashCommandOverlay(Editor, SlashCommands), QueuePanel, ScheduledPanel, AttachmentError, AttachmentList, Editor,
+                new SlashCommandOverlay(Editor, SlashCommands), QueuePanel, OpenPromptDocumentList, ScheduledPanel, AttachmentError, AttachmentList, Editor,
                 new Grid { ColumnDefinitions = new("*,Auto"), ColumnSpacing = 6, Children = { ConfigOptions, OptionsSummary, actions } }
             }
         };
@@ -133,5 +138,5 @@ public sealed class ChatComposer : Border
         return chip;
     }
     // XAML name scopes are sealed after loading, so hosts resolve the parts' names here.
-    public Control? Part(string name) => new Control[] { this, SlashCommands, QueuePanel, QueueItems, ScheduledPanel, ScheduledItems, AttachmentList, Editor, ConfigOptions, OptionsSummary, SpeakButton, AttachButton, ScheduleButton, SendButton }.FirstOrDefault(c => c.Name == name);
+    public Control? Part(string name) => new Control[] { this, SlashCommands, QueuePanel, QueueItems, ScheduledPanel, ScheduledItems, AttachmentList, Editor, ConfigOptions, OptionsSummary, SpeakButton, AttachButton, ScheduleButton, SendButton, PopOutPrompt }.FirstOrDefault(c => c.Name == name);
 }

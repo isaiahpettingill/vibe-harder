@@ -9,6 +9,83 @@ namespace CodexManager.Tests;
 
 public class ComposerUiTests
 {
+    [Trait("Category", "CI")]
+    [AvaloniaTheory]
+    [InlineData("first\nsecond", "another draft", "edited\ntext")]
+    [InlineData("", "leave this here", "# Notes\n\titem")]
+    public void PromptDocumentsSaveToTheirOwningChatWithoutSending(string original, string other, string edited)
+    {
+        var composer = new ChatComposer(false, "");
+        var owner = new Window { Content = composer };
+        var controller = new PromptDocuments();
+        var drafts = new Dictionary<string, string> { ["a"] = original, ["b"] = other };
+        var selected = "a";
+        void Select(string id) { selected = id; composer.RefreshPromptDocuments?.Invoke(); }
+        PromptDocumentTarget Target(string id) => new(id, id, () => drafts[id], text => drafts[id] = text, () => Select(id));
+        controller.Bind(composer, () => Target(selected));
+        owner.Show();
+        try
+        {
+            composer.PopOutPrompt.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            var editorWindow = Assert.Single(owner.OwnedWindows);
+            var tabs = editorWindow.GetVisualDescendants().OfType<TabControl>().Single();
+            var tab = Assert.IsType<TabItem>(tabs.SelectedItem);
+            var editor = Assert.IsType<AvaloniaEdit.TextEditor>(tab.Content);
+            Assert.Equal(original, editor.Text);
+            Assert.Equal("", drafts["a"]);
+            Assert.Empty(composer.QueueItems.Children);
+            Select("b");
+            Assert.Empty(composer.OpenPromptDocuments.Children);
+            composer.PopOutPrompt.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            Assert.Same(editorWindow, Assert.Single(owner.OwnedWindows));
+            Assert.NotSame(tab, tabs.SelectedItem);
+            drafts["b"] = other;
+            tabs.SelectedItem = tab;
+            editor.Text = edited;
+            editor.TextArea.RaiseEvent(new KeyEventArgs { RoutedEvent = InputElement.KeyDownEvent, Key = Key.S, KeyModifiers = KeyModifiers.Control });
+            Assert.Equal("b", selected);
+            Assert.Equal(edited, drafts["a"]);
+            Assert.Equal(other, drafts["b"]);
+            Assert.IsType<StackPanel>(tab.Header).Children.OfType<IconButton>().Single().RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            Assert.Equal("a", selected);
+            editorWindow.Close();
+            Assert.IsType<Button>(Assert.Single(composer.OpenPromptDocuments.Children)).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            Assert.NotSame(editorWindow, Assert.Single(owner.OwnedWindows));
+        }
+        finally { owner.Close(); }
+    }
+
+    [Trait("Category", "CI")]
+    [AvaloniaTheory]
+    [InlineData("plan\nmore", "revised plan")]
+    [InlineData("", "new prompt")]
+    public void PromptPopoverLoadsDraftWithoutOpeningAWindow(string original, string edited)
+    {
+        var composer = new ChatComposer(true, "");
+        var owner = new Window { Content = composer, Width = 390, Height = 720 };
+        var text = original;
+        new PromptDocuments(forcePopover: true).Bind(composer, () => new("chat", "Chat", () => text, value => text = value, () => { }));
+        owner.Show();
+        try
+        {
+            composer.PopOutPrompt.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            Assert.Empty(owner.OwnedWindows);
+            var flyout = Assert.IsType<Flyout>(Avalonia.Controls.Primitives.FlyoutBase.GetAttachedFlyout(composer.PopOutPrompt));
+            Assert.True(flyout.IsOpen);
+            var root = Assert.IsType<DockPanel>(flyout.Content);
+            var tabs = root.Children.OfType<TabControl>().Single();
+            var editor = Assert.IsType<AvaloniaEdit.TextEditor>(Assert.IsType<TabItem>(tabs.SelectedItem).Content);
+            Assert.Equal(original, editor.Text);
+            editor.Text = edited;
+            root.Children.OfType<StackPanel>().Single().Children.OfType<Button>().Single(b => b.Name == "SavePromptDocument")
+                .RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            Assert.False(flyout.IsOpen);
+            Assert.Equal(edited, text);
+            Assert.Empty(composer.QueueItems.Children);
+        }
+        finally { owner.Close(); }
+    }
+
     [Trait("Category", "Integration")]
     [AvaloniaTheory]
     [InlineData(true, 1100)]
