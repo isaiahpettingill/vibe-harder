@@ -8,15 +8,16 @@ public class StreamingTests
 {
     [Trait("Category", "Integration")]
     [AvaloniaTheory]
-    [InlineData("Check the second item and report the result.")]
-    [InlineData("Continue the open checklist.\nVerify the last item before responding.")]
-    public async Task AnActionableSystemOneDecisionContinuesTheExistingTurn(string resumePrompt)
+    [InlineData("Check the second item and report the result.", null)]
+    [InlineData("Continue the open checklist.\nVerify the last item before responding.", null)]
+    [InlineData("Check the second item and report the result.", "Why did it fail?")]
+    public async Task SystemOneReviewsTheLatestUserMessage(string resumePrompt, string? steeredQuestion)
     {
         using var store = new Store(Directory.CreateTempSubdirectory("decision-flow-").FullName);
         var owner = new Workspace("w", "Decision", store.DirectoryPath); store.Save(owner);
         var chat = new Chat { WorkspaceId = owner.Id, Provider = AgentProvider.Claude }; store.Save(chat);
         var fixture = Path.Combine(AppContext.BaseDirectory, "fake-acp.mjs");
-        await using var runtime = new ChatRuntime(chat, owner, store, "node \"" + fixture + "\" --commands");
+        await using var runtime = new ChatRuntime(chat, owner, store, "node \"" + fixture + "\"" + (steeredQuestion is null ? " --commands" : " --steering --classifier-steering"));
         await using var classifier = new DecisionClassifier();
         using var listener = new System.Net.Sockets.TcpListener(System.Net.IPAddress.Loopback, 0);
         listener.Start();
@@ -32,7 +33,7 @@ public class StreamingTests
         var requests = new List<string>();
         var replies = Task.Run(async () =>
         {
-            foreach (var score in new[] { "0.98", "0.02" })
+            foreach (var score in steeredQuestion is null ? new[] { "0.98", "0.02" } : new[] { "0.02" })
             {
                 using var connection = await listener.AcceptTcpClientAsync(token);
                 await using var stream = connection.GetStream();
@@ -52,11 +53,32 @@ public class StreamingTests
         }, token);
         var completions = 0;
         runtime.TurnCompleted += () => completions++;
-        await runtime.Send("Fix both requested items", []).WaitAsync(token);
+        var sending = runtime.Send(steeredQuestion is null ? "Fix both requested items" : "hang", []);
+        if (steeredQuestion is not null)
+        {
+            while (!chat.Messages.Any(m => m.Role == "assistant" && m.Text == "Working")) await Task.Delay(15, token);
+            Assert.True(await runtime.Steer(new PendingInput(steeredQuestion, [])));
+        }
+        await sending.WaitAsync(token);
         await replies.WaitAsync(token);
-        Assert.All(requests, request => Assert.Contains("Fix both requested items", request));
         Assert.Equal(1, completions);
-        Assert.Equal(new[] { "Fix both requested items", resumePrompt }, chat.Messages.Where(message => message.Role == "assistant").Select(message => message.Text));
+        var answers = chat.Messages.Where(message => message.Role == "assistant").Select(message => message.Text);
+        if (steeredQuestion is null)
+        {
+            Assert.All(requests, request => Assert.Contains("Fix both requested items", request));
+            var actual = answers.ToArray();
+            Assert.Equal("Fix both requested items", actual[0]);
+            var continuation = Assert.Single(actual.Skip(1));
+            Assert.StartsWith(resumePrompt, continuation);
+            Assert.EndsWith("Latest user message:\nFix both requested items", continuation);
+        }
+        else
+        {
+            using var body = System.Text.Json.JsonDocument.Parse(Assert.Single(requests));
+            var state = body.RootElement.GetProperty("state").GetString();
+            Assert.Equal($"Latest user message:\n{steeredQuestion}\n\nAgent response:\nThe connection timed out.", state);
+            Assert.Equal(new[] { "Working", "The connection timed out." }, answers);
+        }
     }
 
     [Trait("Category", "Integration")]
