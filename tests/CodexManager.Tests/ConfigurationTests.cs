@@ -14,7 +14,7 @@ public class ConfigurationTests
         var workspace = new Workspace("w", "Test", store.DirectoryPath);
         store.Setting("codexUltrafast", "1"); // Old global preference must not opt a chat in.
         store.Setting(AgentProviders.FullAccessKey, fullAccess ? "1" : "0");
-        if (pinned) BundledPackages.Pin(store, workspace, new Dictionary<string, string> { ["@agentclientprotocol/codex-acp"] = "2.12.0", ["@openai/codex"] = "0.172.0" });
+        if (pinned) BundledPackages.Pin(store, workspace, new Dictionary<string, string> { ["@openai/codex"] = "0.172.0" });
         var package = Path.Combine(store.DirectoryPath, "node_modules", "@openai", "codex", "bin");
         Directory.CreateDirectory(package);
         var bin = Directory.CreateDirectory(Path.Combine(store.DirectoryPath, "node_modules", ".bin")).FullName;
@@ -63,9 +63,11 @@ public class ConfigurationTests
         var command = AgentProviders.LaunchCommand(store, workspace, AgentProvider.Codex);
         var launch = AgentProviders.Start(workspace, command, AgentProvider.Codex, profile: store.DirectoryPath);
         var wrapper = launch.Environment["VIBE_HARDER_CODEX_WRAPPER"];
+        Assert.True(File.Exists(launch.Environment["VIBE_HARDER_CODEX_ACP"]));
         var start = Hosts.Info("node", Path.Combine(Path.GetDirectoryName(wrapper)!, "codex-ultrafast.cjs"), "--acp");
         start.Environment["PATH"] = bin + Path.PathSeparator + launch.Environment["PATH"];
         start.Environment["VIBE_HARDER_CODEX_WRAPPER"] = wrapper;
+        start.Environment["VIBE_HARDER_CODEX_ACP"] = Path.Combine(adapter.FullName, "index.js");
         start.Environment["VIBE_HARDER_ULTRAFAST_FULL_ACCESS"] = launch.Environment["VIBE_HARDER_ULTRAFAST_FULL_ACCESS"];
         using var process = System.Diagnostics.Process.Start(start)!;
         using var limit = CancellationTokenSource.CreateLinkedTokenSource(token); limit.CancelAfter(TimeSpan.FromSeconds(12));
@@ -156,6 +158,7 @@ public class ConfigurationTests
     [InlineData(null, "npx -y @agentclientprotocol/codex-acp@1.11.0")]
     [InlineData("Debian", "npx -y @agentclientprotocol/codex-acp@1.11.0")]
     [InlineData(null, "npx -y @agentclientprotocol/codex-acp@latest --package @openai/codex@latest")]
+    [InlineData("Debian", Hosts.PreviousDefaultAdapter)]
     public void CodexBridgeUpgradesSavedShippedDefaultButPreservesCustomCommands(string? distro, string previous)
     {
         using var store = new Store(Directory.CreateTempSubdirectory("codex-command-").FullName);
@@ -168,6 +171,19 @@ public class ConfigurationTests
         store.Setting(key, custom);
         Assert.Equal(custom, AgentProviders.Command(store, workspace, AgentProvider.Codex));
     }
+
+    // Launchers saved before the adapter moved into the app keep running through the bridge.
+    [Trait("Category", "CI")]
+    [Theory]
+    [InlineData(Hosts.DefaultAdapter, true)]
+    [InlineData("npx -y --prefer-offline --package=@openai/codex@0.174.0 -- codex-acp", true)]
+    [InlineData(Hosts.PreviousDefaultAdapter, true)]
+    [InlineData("npx -y --prefer-offline --package=@agentclientprotocol/codex-acp@2.13.0 --package=@openai/codex@0.174.0 -- codex-acp", true)]
+    [InlineData("npx -y --package=@openai/codex@latest -- codex-acp-custom", false)]
+    [InlineData("my-wrapper npx -y --package=@openai/codex@latest -- codex-acp", false)]
+    [InlineData("npx -y @agentclientprotocol/codex-acp@latest", false)]
+    public void ManagedCodexLaunchersUseTheShippedAdapter(string command, bool managed) =>
+        Assert.Equal(managed, CodexUltrafast.IsManagedAdapter(command));
 
     [Trait("Category", "CI")]
     [Fact]
@@ -183,17 +199,20 @@ public class ConfigurationTests
         store.Setting(AgentProviders.FullAccessKey, "1");
         Assert.EndsWith("--dangerously-bypass-approvals-and-sandbox", AgentProviders.LaunchCommand(store, workspace, AgentProvider.Codex));
         store.Setting(AgentProviders.FullAccessKey, "0");
-        Assert.True(File.Exists(AgentProviders.Start(workspace, Hosts.DefaultAdapter, AgentProvider.Codex, profile: store.DirectoryPath).Environment["VIBE_HARDER_CODEX_WRAPPER"]));
+        var managed = AgentProviders.Start(workspace, Hosts.DefaultAdapter, AgentProvider.Codex, profile: store.DirectoryPath).Environment;
+        Assert.True(File.Exists(managed["VIBE_HARDER_CODEX_WRAPPER"]));
+        // The bridge runs the adapter shipped with the app, not one from npm.
+        Assert.True(new FileInfo(managed["VIBE_HARDER_CODEX_ACP"]!).Length > 0);
         // A custom launcher without its own Codex package must keep the adapter's bundled binary.
         Assert.False(AgentProviders.Start(workspace, "my-wrapper codex-acp", AgentProvider.Codex).Environment.ContainsKey("CODEX_PATH"));
         // Launches run the pinned set once the updater has installed it; the settings field does not.
-        BundledPackages.Pin(store, workspace, new Dictionary<string, string> { ["@agentclientprotocol/codex-acp"] = "2.0.0", ["@openai/codex"] = "0.159.1" });
+        BundledPackages.Pin(store, workspace, new Dictionary<string, string> { ["@openai/codex"] = "0.159.1" });
         var pinned = AgentProviders.LaunchCommand(store, workspace, AgentProvider.Codex);
-        Assert.Equal("npx -y --prefer-offline --package=@agentclientprotocol/codex-acp@2.0.0 --package=@openai/codex@0.159.1 -- codex-acp", pinned);
+        Assert.Equal("npx -y --prefer-offline --package=@openai/codex@0.159.1 -- codex-acp", pinned);
         Assert.True(File.Exists(AgentProviders.Start(workspace, pinned, AgentProvider.Codex, profile: store.DirectoryPath).Environment["VIBE_HARDER_CODEX_WRAPPER"]));
         Assert.Equal(Hosts.DefaultAdapter, AgentProviders.Command(store, workspace, AgentProvider.Codex));
-        Assert.Equal("npx -y --package=@agentclientprotocol/codex-acp@2.0.0 --package=@openai/codex@0.159.1 -- codex --version",
-            BundledPackages.Install(AgentProvider.Codex, new Dictionary<string, string> { ["@agentclientprotocol/codex-acp"] = "2.0.0", ["@openai/codex"] = "0.159.1" }));
+        Assert.Equal("npx -y --package=@openai/codex@0.159.1 -- codex --version",
+            BundledPackages.Install(AgentProvider.Codex, new Dictionary<string, string> { ["@openai/codex"] = "0.159.1" }));
         // Pins apply per environment and never to custom commands.
         Assert.Equal(Hosts.DefaultAdapter, AgentProviders.LaunchCommand(store, new Workspace("d", "WSL", "/tmp", "Debian"), AgentProvider.Codex));
         store.Setting(key, "my-wrapper codex-acp");

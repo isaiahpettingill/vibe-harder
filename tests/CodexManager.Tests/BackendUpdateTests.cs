@@ -243,23 +243,24 @@ public class BackendUpdateTests
         // Automatic updates are off: the manual check and update still work.
         store.Setting(BackendUpdates.EnabledKey, "0");
         var wsl = new Workspace("u", "Ubuntu", "/home/me", "Ubuntu-24.04");
-        BundledPackages.Pin(store, new Workspace("x", "Local", "C:\\"), new Dictionary<string, string> { ["@agentclientprotocol/codex-acp"] = "2.1.1", ["@openai/codex"] = "0.160.1" });
+        BundledPackages.Pin(store, new Workspace("x", "Local", "C:\\"), new Dictionary<string, string> { ["@openai/codex"] = "0.160.1" });
         BundledPackages.Pin(store, wsl, new Dictionary<string, string> { ["@agentclientprotocol/claude-agent-acp"] = "0.84.0", ["pi-acp"] = "1.0.0" });
         List<string> commands = [];
-        var latest = new Dictionary<string, string> { ["@agentclientprotocol/codex-acp"] = "2.1.2", ["@openai/codex"] = "0.160.1", ["@agentclientprotocol/claude-agent-acp"] = "0.84.0", ["pi-acp"] = "1.0.0", ["@earendil-works/pi-coding-agent"] = "0.9.0" };
+        var latest = new Dictionary<string, string> { ["@openai/codex"] = "0.161.0", ["@agentclientprotocol/claude-agent-acp"] = "0.84.0", ["pi-acp"] = "1.0.0", ["@earendil-works/pi-coding-agent"] = "0.9.0" };
         var updater = new BackendUpdates(store, () => [wsl], (_, _) => false,
             (_, command, _) => { lock (commands) commands.Add(command); return Task.FromResult(0); },
             (environment, command, _) => command == "pi --version" ? (environment.IsWsl ? Task.FromResult("pi 0.8.4") : Task.FromException<string>(new IOException("not found")))
                 : Task.FromResult(latest[command["npm view ".Length..^" version".Length]]));
         List<BackendUpdates.AvailableUpdate> found = [];
         await updater.FindUpdates(update => { lock (found) found.Add(update); }, TestContext.Current.CancellationToken);
-        Assert.Equal(["local Codex codex-acp 2.1.2", "Ubuntu-24.04 Pi pi 0.9.0"], found.Select(u => $"{u.Environment.Distro ?? "local"} {u.Provider} {u.Detail}").Order());
+        Assert.Equal(["local Codex codex 0.161.0", "Ubuntu-24.04 Pi pi 0.9.0"], found.Select(u => $"{u.Environment.Distro ?? "local"} {u.Provider} {u.Detail}").Order());
         Assert.Empty(commands);
 
         var codex = found.Single(u => u.Provider == AgentProvider.Codex);
         Assert.Null(await updater.Apply(codex, TestContext.Current.CancellationToken));
-        Assert.Contains(commands, c => c.Contains("--package=@agentclientprotocol/codex-acp@2.1.2"));
-        Assert.Equal("2.1.2", BundledPackages.Pinned(store, codex.Environment, "@agentclientprotocol/codex-acp"));
+        // The adapter ships with the app; only the Codex it drives comes from npm.
+        Assert.Contains(commands, c => c.Contains("--package=@openai/codex@0.161.0") && !c.Contains("codex-acp"));
+        Assert.Equal("0.161.0", BundledPackages.Pinned(store, codex.Environment, "@openai/codex"));
         Assert.DoesNotContain(commands, c => c.Contains("claude") || c.Contains("pi"));
         Assert.Equal("2.1.2", BackendUpdates.Newer("2.1.2", "codex-acp 2.1.1"));
         Assert.Null(BackendUpdates.Newer("0.160.1", "codex-cli 0.160.1"));

@@ -57,7 +57,7 @@ public static class AgentProviders
     private static bool IsPreviousDefault(AgentProvider provider, string? command) => provider switch
     {
         AgentProvider.Codex => command is "npx -y @agentclientprotocol/codex-acp@1.11.0" or "npx -y @agentclientprotocol/codex-acp@1.13.0" or "npx -y @agentclientprotocol/codex-acp@latest"
-            or "npx -y @agentclientprotocol/codex-acp@latest --package @openai/codex@latest",
+            or "npx -y @agentclientprotocol/codex-acp@latest --package @openai/codex@latest" or Hosts.PreviousDefaultAdapter,
         AgentProvider.Claude => command == "npx -y @agentclientprotocol/claude-agent-acp@0.76.0",
         AgentProvider.Dirac => command == "npx -y dirac-cli@0.5.13 --acp",
         AgentProvider.Pi => command == "npx -y pi-acp@0.0.33",

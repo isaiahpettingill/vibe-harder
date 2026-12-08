@@ -97,7 +97,9 @@ function adapter() {
         else result.configOptions[index] = option;
         return true;
     }
-    run(managed('@agentclientprotocol/codex-acp/dist/index.js'), args.slice(1), env, packet => {
+    // The app ships its own adapter; a launcher without it still finds the npm package.
+    const script = process.env.VIBE_HARDER_CODEX_ACP || managed('@agentclientprotocol/codex-acp/dist/index.js');
+    run(script, args.slice(1), env, packet => {
         if (packet?.method !== 'session/set_config_option' || packet.params?.configId !== 'fast-mode' || !supports(model)) return;
         const { value, sessionId } = packet.params;
         if (typeof sessionId !== 'string' || !['off', 'on', 'ultrafast'].includes(value)) return;

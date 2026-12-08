@@ -11,16 +11,21 @@ internal static class CodexUltrafast
     internal const string SpeedOption = "fast-mode";
     private const string FullAccessKey = "VIBE_HARDER_ULTRAFAST_FULL_ACCESS";
     private const string Script = "codex-ultrafast.cjs";
-    private static readonly Lazy<string> Bridge = new(() =>
-    {
-        using var reader = new StreamReader(AssetLoader.Open(new Uri("avares://VibeHarder.UI/Assets/Agents/" + Script)));
-        return reader.ReadToEnd();
-    });
+    // The bridge runs the codex-acp built from packages/codex-acp, which supports Daybreak.
+    private const string Adapter = "codex-acp.mjs";
+    private const string AdapterKey = "VIBE_HARDER_CODEX_ACP";
+    private static readonly Lazy<string> Bridge = new(() => Asset(Script));
+    private static readonly Lazy<string> AdapterSource = new(() => Asset(Adapter));
 
+    private static string Asset(string name)
+    {
+        using var reader = new StreamReader(AssetLoader.Open(new Uri("avares://VibeHarder.UI/Assets/Agents/" + name)));
+        return reader.ReadToEnd();
+    }
+
+    // The shipped launcher with its pinned Codex, and launchers saved before the adapter moved into the app.
     internal static bool IsManagedAdapter(string command) =>
-        (command.StartsWith("npx -y --package=@agentclientprotocol/codex-acp@", StringComparison.Ordinal) ||
-         command.StartsWith("npx -y --prefer-offline --package=@agentclientprotocol/codex-acp@", StringComparison.Ordinal)) &&
-        command.Contains(" --package=@openai/codex@", StringComparison.Ordinal) && command.Contains(" -- codex-acp", StringComparison.Ordinal);
+        Regex.IsMatch(command, @"^npx -y (?:--prefer-offline )?(?:--package=@agentclientprotocol/codex-acp@\S+ )?--package=@openai/codex@\S+ -- codex-acp(?:\s|$)");
 
     internal static string RemoveArgument(string command) => Regex.Replace(command, $@"(?<!\S){Argument}(?!\S)", "").Trim();
 
@@ -31,7 +36,9 @@ internal static class CodexUltrafast
         if (workspace.IsWsl)
         {
             environment.Remove("CODEX_PATH");
-            var encoded = Convert.ToBase64String(Encoding.UTF8.GetBytes(Bridge.Value));
+            // The adapter is too large for the command line, so WSL's node reads the Windows copy.
+            var adapter = InstallAdapter(profile);
+            var encoded =Convert.ToBase64String(Encoding.UTF8.GetBytes(Bridge.Value));
             var setup = $$"""
                 vibe_codex_dir="$HOME/.local/share/vibe-harder/codex-ultrafast"
                 (umask 077; mkdir -p "$vibe_codex_dir") || exit 1
@@ -45,6 +52,8 @@ internal static class CodexUltrafast
                 ); then rm -f -- "$vibe_codex_tmp/{{Script}}" "$vibe_codex_tmp/codex"; rmdir "$vibe_codex_tmp"; exit 1; fi
                 rmdir "$vibe_codex_tmp"
                 export VIBE_HARDER_CODEX_WRAPPER="$vibe_codex_dir/codex"
+                {{AdapterKey}}=$(wslpath -u {{Hosts.Quote(adapter)}}) || exit 1
+                export {{AdapterKey}}
                 """.ReplaceLineEndings("\n");
             command = command.Replace(" -- codex-acp", " -- node \"$vibe_codex_dir/" + Script + "\" --acp", StringComparison.Ordinal);
             return Hosts.Agent(workspace, command, environment, setup);
@@ -53,6 +62,7 @@ internal static class CodexUltrafast
         var directory = Path.Combine(profile ?? Store.DataDirectory, "codex-ultrafast");
         Directory.CreateDirectory(directory);
         Install(Path.Combine(directory, Script), Bridge.Value);
+        environment[AdapterKey] = InstallAdapter(profile);
         var wrapper = Path.Combine(directory, OperatingSystem.IsWindows() ? "codex.cmd" : "codex");
         Install(wrapper, OperatingSystem.IsWindows()
             ? $"@echo off\r\nnode \"%~dp0{Script}\" %*\r\n"
@@ -62,6 +72,15 @@ internal static class CodexUltrafast
         var bridge = Path.Combine(directory, Script);
         command = command.Replace(" -- codex-acp", " -- node " + (OperatingSystem.IsWindows() ? "'" + bridge.Replace("'", "''") + "'" : Hosts.Quote(bridge)) + " --acp", StringComparison.Ordinal);
         return Hosts.Agent(workspace, command, environment);
+    }
+
+    private static string InstallAdapter(string? profile)
+    {
+        var directory = Path.Combine(profile ?? Store.DataDirectory, "codex-ultrafast");
+        Directory.CreateDirectory(directory);
+        var path = Path.Combine(directory, Adapter);
+        Install(path, AdapterSource.Value);
+        return path;
     }
 
     private static void Install(string path, string content, bool executable = false)

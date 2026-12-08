@@ -11,7 +11,7 @@ public static partial class BundledPackages
 {
     public static string[] For(AgentProvider provider) => provider switch
     {
-        AgentProvider.Codex => ["@agentclientprotocol/codex-acp", "@openai/codex"],
+        AgentProvider.Codex => ["@openai/codex"],
         AgentProvider.Claude => ["@agentclientprotocol/claude-agent-acp"],
         AgentProvider.Dirac => ["dirac-cli"],
         AgentProvider.Pi => ["pi-acp"],

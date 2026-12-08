@@ -45,4 +45,20 @@
     <FrameworkReference Include="Microsoft.AspNetCore.App" />
     <PackageReference Include="QRCoder" Version="1.8.0" />
   </ItemGroup>
+  <!-- The desktop app ships its Codex ACP adapter, built from packages/codex-acp, as an asset. -->
+  <PropertyGroup>
+    <RepositoryRoot>$([System.IO.Path]::GetFullPath('$(MSBuildThisFileDirectory)../../'))</RepositoryRoot>
+    <CodexAcpDirectory>$(RepositoryRoot)packages/codex-acp/</CodexAcpDirectory>
+    <CodexAcpBundle>$(CodexAcpDirectory)dist/index.js</CodexAcpBundle>
+    <ShipsCodexAcp Condition="'$(MobileClient)' != 'true' and '$(BrowserClient)' != 'true'">true</ShipsCodexAcp>
+  </PropertyGroup>
+  <ItemGroup Condition="'$(ShipsCodexAcp)' == 'true'">
+    <CodexAcpSource Include="$(CodexAcpDirectory)src/**/*.ts;$(CodexAcpDirectory)package.json;$(CodexAcpDirectory)build.mjs" Exclude="$(CodexAcpDirectory)src/__tests__/**" />
+    <AvaloniaResource Include="$(CodexAcpBundle)" Link="Assets/Agents/codex-acp.mjs" />
+  </ItemGroup>
+  <Target Name="BuildCodexAcp" BeforeTargets="BeforeBuild" Condition="'$(ShipsCodexAcp)' == 'true'" Inputs="@(CodexAcpSource)" Outputs="$(CodexAcpBundle)">
+    <Exec Command="npm ci --ignore-scripts" WorkingDirectory="$(RepositoryRoot)" Condition="!Exists('$(RepositoryRoot)node_modules/esbuild')" />
+    <Exec Command="npm run build --workspace packages/codex-acp" WorkingDirectory="$(RepositoryRoot)" />
+    <Touch Files="$(CodexAcpBundle)" />
+  </Target>
 </Project>
