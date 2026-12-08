@@ -2,6 +2,7 @@ import {createHash} from "node:crypto";
 import type * as acp from "@agentclientprotocol/sdk/unstable";
 import {RequestError} from "@agentclientprotocol/sdk/unstable";
 import type {SessionConfig} from "./CodexAcpClient";
+import {daybreakChoice} from "./Daybreak";
 import type {CodexAppServerClient} from "./CodexAppServerClient";
 import type {ModeKind} from "./app-server/ModeKind";
 import type {Model} from "./app-server/v2";
@@ -39,7 +40,7 @@ export async function forkSession(
 ): Promise<SessionMetadata> {
     await dependencies.refreshSkills(request.cwd, additionalDirectories);
     const lastTurnId = await resolveForkTurnId(request, dependencies);
-    const {config, skippedMcpServers, defaultPermissionProfileId: _defaultPermissionProfileId, ...permissionProfileMetadata} = await dependencies.createSessionConfig(
+    const {config, skippedMcpServers, defaultPermissionProfileId: _defaultPermissionProfileId, configuredDaybreak, ...permissionProfileMetadata} = await dependencies.createSessionConfig(
         request.cwd,
         additionalDirectories,
         request.mcpServers ?? [],
@@ -72,6 +73,7 @@ export async function forkSession(
         collaborationMode: dependencies.getCollaborationMode(response.thread.id),
         modelProvider: response.modelProvider,
         currentServiceTier: response.serviceTier ?? null,
+        ...daybreakChoice(response.thread.daybreakEnabled, configuredDaybreak),
         additionalDirectories,
         skippedMcpServers,
         activePermissionProfileId: response.activePermissionProfile?.id ?? null,

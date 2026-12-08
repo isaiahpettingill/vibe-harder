@@ -16,6 +16,8 @@ export type SessionOptionMetadata = {
     models: Model[],
     collaborationMode: ModeKind,
     currentServiceTier?: string | null,
+    /** The thread's Daybreak choice, or the configured `daybreak` default. Unset leaves the access program to Codex. */
+    daybreakEnabled?: boolean,
     activePermissionProfileId?: string | null,
     approvalPolicy?: AskForApproval,
     approvalsReviewer?: ApprovalsReviewer,

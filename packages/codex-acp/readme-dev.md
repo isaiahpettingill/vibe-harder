@@ -100,6 +100,20 @@ npm run package:all
 - `npm run test:e2e`: real OpenAI model. Builds first and requires `RUN_E2E_TESTS=true` (set by the script)
   plus `OPENAI_API_KEY` or `CODEX_API_KEY` in the environment.
 
+### Daybreak
+
+Daybreak (fewer refusals for authorized security work) is offered only when `model/list` advertises a
+Daybreak program (`availableAccessPrograms.cyber` contains `daybreakBlue` or `daybreakRed`) for the
+account. Then the session has a `daybreak` config option for the current model and a `/daybreak`
+command that toggles it. Both save the choice on the thread (`thread/metadata/update`) and, as the
+Codex CLI does, as the `daybreak` default in `config.toml`.
+
+A thread without a saved choice uses the `daybreak` config key: `CODEX_CONFIG={"daybreak":true}`
+(the `-c daybreak=true` of the CLI) or `daybreak = true` in `config.toml`. Each turn sends
+`cyberAccessProgram`: the Daybreak program when the choice is on and the model offers one, otherwise
+`standard`, because Codex keeps a thread's previous program when the field is omitted. With no choice
+and no config key the field is omitted.
+
 ### Session notices
 
 The adapter implements [Session Notices](https://agentclientprotocol.com/rfds/session-notices)

@@ -286,7 +286,15 @@ import {
     createUnavailableAgentFileChangeReport,
     parseAgentFileChangeReportRequest,
 } from "./AgentFileChangeReport";
+import {
+    availableDaybreakAccessProgram,
+    createDaybreakConfigOption,
+    daybreakAccessProgram,
+    daybreakConfigValue,
+    DAYBREAK_CONFIG_ID,
+} from "./Daybreak";
 
+const daybreakChoice = (enabled: boolean | undefined) => enabled === undefined ? {} : {daybreakEnabled: enabled};
 
 interface SessionOptionState {
     /** Client selections that a Codex thread read or resume may not yet reflect. */
@@ -300,6 +308,8 @@ interface SessionOptionState {
     collaborationMode: ModeKind,
     fastModeEnabled: boolean;
     currentModelSupportsFast: boolean;
+    /** The thread's Daybreak choice. Unset leaves the turn's access program to Codex. */
+    daybreakEnabled?: boolean;
     clientCapabilities: ClientCapabilities;
 }
 
@@ -2726,7 +2736,10 @@ export class CodexAcpServer {
         const {configOptions} = await this.sessionOptions(params);
         return {
             ...(configOptions && {configOptions: toV2ConfigOptions(configOptions)}),
-            availableCommands: toV2AvailableCommands(this.availableCommands.getBuiltinCommands(this.capabilities.airClient)),
+            availableCommands: toV2AvailableCommands(this.availableCommands.getBuiltinCommands(
+                this.capabilities.airClient,
+                configOptions?.some(option => option.id === DAYBREAK_CONFIG_ID) ?? false,
+            )),
         };
     }
 
@@ -3493,6 +3506,9 @@ export class CodexAcpServer {
         if (params.configId === COLLABORATION_MODE_CONFIG_ID) {
             return this.applyCollaborationModeChange(sessionState, this.stringConfigValue(params));
         }
+        if (params.configId === DAYBREAK_CONFIG_ID) {
+            return this.setDaybreakEnabled(sessionState, daybreakConfigValue(params));
+        }
         this.changeLocalConfigOption(sessionState, params);
     }
 
@@ -3554,6 +3570,17 @@ export class CodexAcpServer {
             throw RequestError.invalidParams();
         }
         sessionState.agentMode = newMode;
+    }
+
+    /** Saves the Daybreak choice on the thread and as the default, then applies it to the next turn. */
+    async setDaybreakEnabled(sessionState: SessionState, enabled: boolean): Promise<void> {
+        if (enabled && availableDaybreakAccessProgram(
+            this.findCurrentModel(sessionState.availableModels, sessionState.currentModelId),
+        ) === undefined) {
+            throw RequestError.invalidRequest(undefined, "Daybreak is unavailable for the current model and account.");
+        }
+        await this.runWithProcessCheck(() => this.codexAcpClient.setDaybreakEnabled(sessionState.sessionId, enabled));
+        sessionState.daybreakEnabled = enabled;
     }
 
     private async applyCollaborationModeChange(sessionState: SessionState, value: string): Promise<void> {
@@ -4010,6 +4037,7 @@ export class CodexAcpServer {
             collaborationMode: metadata.collaborationMode,
             fastModeEnabled: serviceTierEnablesFast(metadata.currentServiceTier),
             currentModelSupportsFast: modelSupportsFast(model),
+            ...daybreakChoice(metadata.daybreakEnabled ?? previous?.daybreakEnabled),
             clientCapabilities: this.capabilities,
         };
         if (previous?.localConfigOverrides) {
@@ -4066,6 +4094,13 @@ export class CodexAcpServer {
         if (sessionState.currentModelSupportsFast) {
             configOptions.push(createFastModeConfigOption(
                 sessionState.fastModeEnabled,
+                this.booleanConfigOptionsSupported,
+            ));
+        }
+        // Offered only when the account has Daybreak access for the current model.
+        if (availableDaybreakAccessProgram(currentModel) !== undefined) {
+            configOptions.push(createDaybreakConfigOption(
+                sessionState.daybreakEnabled === true,
                 this.booleanConfigOptionsSupported,
             ));
         }
@@ -6115,6 +6150,10 @@ export class CodexAcpServer {
                     () => this.promptShouldStop(params.sessionId, activePrompt),
                     insertion?.clientUserMessageId,
                     activePrompt.interactionSignal,
+                    daybreakAccessProgram(
+                        sessionState.daybreakEnabled,
+                        this.findCurrentModel(sessionState.availableModels, sessionState.currentModelId),
+                    ),
                 ));
             void sendPromptPromise.catch((err) => {
                 if (this.activePrompts.get(params.sessionId) !== activePrompt) {
@@ -6230,6 +6269,10 @@ export class CodexAcpServer {
                             () => this.promptShouldStop(params.sessionId, activePrompt),
                             implementationClientUserMessageId,
                             activePrompt.interactionSignal,
+                            daybreakAccessProgram(
+                                sessionState.daybreakEnabled,
+                                this.findCurrentModel(sessionState.availableModels, sessionState.currentModelId),
+                            ),
                         ),
                     );
                     void implementationPromise.catch((err) => {

@@ -8,6 +8,8 @@ import type {SessionState} from "./CodexAcpServer";
 import {createRateLimitsMap, type RateLimitsMap} from "./RateLimitsMap";
 import type {TokenCount} from "./TokenCount";
 import {logger} from "./Logger";
+import {DAYBREAK_CONFIG_ID, daybreakAvailable} from "./Daybreak";
+import {FAST_MODE_OFF, FAST_MODE_ON} from "./FastModeConfig";
 import {MCP_COMMAND_INPUT_HINT, McpCommand} from "./mcp/McpCommand";
 import type {McpServerSignIn} from "./mcp/McpServerSignIn";
 import {createAgentTextMessageChunk} from "./ContentChunks";
@@ -144,6 +146,7 @@ export class CodexCommands {
         const commands = this.buildAvailableCommands(
             skillsResponse?.data ?? [],
             sessionState.clientCapabilities.airClient,
+            daybreakAvailable(sessionState.availableModels),
         );
         // A slower initial read must not replace a newer list published during setup or replay.
         if ((this.snapshots.get(sessionState)?.revision ?? 0) < revision) {
@@ -194,10 +197,10 @@ export class CodexCommands {
         };
     }
 
-    private buildAvailableCommands(skillsEntries: SkillsListEntry[], airClient: boolean): AvailableCommand[] {
+    private buildAvailableCommands(skillsEntries: SkillsListEntry[], airClient: boolean, daybreakAvailable: boolean): AvailableCommand[] {
         const commands = new Map<string, AvailableCommand>();
 
-        for (const builtin of this.getBuiltinCommands(airClient)) {
+        for (const builtin of this.getBuiltinCommands(airClient, daybreakAvailable)) {
             commands.set(builtin.name, builtin);
         }
 
@@ -223,7 +226,7 @@ export class CodexCommands {
      * See the original cli commands documentation here: https://developers.openai.com/codex/cli/slash-commands/
      * Only AIR gets a command action, in `_meta.jetbrains.air.commandAction`.
      */
-    getBuiltinCommands(airClient: boolean): AvailableCommand[] {
+    getBuiltinCommands(airClient: boolean, daybreakAvailable = false): AvailableCommand[] {
         const commandAction = (action: Record<string, unknown>) => {
             const meta = airOnlyMeta(airClient, AIR_COMMAND_ACTION_KEY, action);
             return meta ? {_meta: meta} : {};
@@ -241,6 +244,11 @@ export class CodexCommands {
                     presentation: "state",
                 }),
             },
+            ...(daybreakAvailable ? [{
+                name: "daybreak",
+                description: "Turn Daybreak on or off for this session and new sessions.",
+                input: null,
+            }] : []),
             {
                 name: "mcp",
                 description: "Show the status of the MCP servers, or reconnect them.",
@@ -327,6 +335,7 @@ export class CodexCommands {
         if (command === null || command.name.startsWith("$")) return {kind: "prompt"};
         switch (command.name) {
             case "plan":
+            case "daybreak":
             case "status":
             case "rename":
             case "logout":
@@ -375,6 +384,18 @@ export class CodexCommands {
                     : PLAN_COLLABORATION_MODE;
                 await options.setConfigOption?.(COLLABORATION_MODE_CONFIG_ID, mode);
                 return { handled: options.setConfigOption !== undefined };
+            }
+            case "daybreak": {
+                if (command.rest.length > 0) {
+                    await this.sendCommandUsageMessage(commandName, "no arguments", sessionId);
+                    return {handled: true};
+                }
+                if (options.setConfigOption === undefined) return {handled: false};
+                const enabled = sessionState.daybreakEnabled !== true;
+                await options.setConfigOption(DAYBREAK_CONFIG_ID, enabled ? FAST_MODE_ON : FAST_MODE_OFF);
+                const session = new ACPSessionConnection(this.connection, sessionId);
+                await session.update(createAgentTextMessageChunk(`Daybreak ${enabled ? "on" : "off"}. Applies to new turns.`));
+                return {handled: true};
             }
             case "compact": {
                 options.onTurnStartPending?.();

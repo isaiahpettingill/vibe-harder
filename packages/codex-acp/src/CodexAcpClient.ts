@@ -1,3 +1,4 @@
+import {daybreakChoice} from "./Daybreak";
 import {
     type ApiKeyAuthRequest,
     CODEX_API_KEY_ENV_VAR,
@@ -39,6 +40,7 @@ import type {
     ApprovalsReviewer,
     AskForApproval,
     ConfigReadResponse,
+    CyberAccessProgram,
     GetAccountRateLimitsResponse,
     GetAccountResponse,
     ListMcpServerStatusParams,
@@ -116,7 +118,7 @@ type LiveSessionOptions = Required<Pick<SessionOptionMetadata, "collaborationMod
  * actually had a rollout for the thread. See {@link CodexAcpClient.resumeThread}.
  */
 type ResumedThread = {
-    thread: Thread;
+    thread: Thread & {daybreakEnabled?: boolean | null};
     model: string | null;
     modelProvider: string;
     reasoningEffort: ReasoningEffort | null;
@@ -721,7 +723,7 @@ export class CodexAcpClient {
         const additionalDirectories = readAdditionalDirectories(request.cwd, request.additionalDirectories, request._meta);
         await this.refreshSkills(request.cwd, additionalDirectories);
 
-        const {config, skippedMcpServers, defaultPermissionProfileId, ...permissionProfileMetadata} =
+        const {config, skippedMcpServers, defaultPermissionProfileId, configuredDaybreak, ...permissionProfileMetadata} =
             await this.createSessionConfig(request.cwd, additionalDirectories, request.mcpServers ?? []);
         const response = await this.resumeThreadWithInstructions({
             excludeTurns: true,
@@ -746,6 +748,7 @@ export class CodexAcpClient {
             rewindable: isRewindableThread(response.thread),
             rolloutPath: response.thread.path,
             modelProvider: response.modelProvider,
+            ...daybreakChoice(response.thread.daybreakEnabled, configuredDaybreak),
             additionalDirectories,
             skippedMcpServers,
             ...(instructions ? {instructions} : {}),
@@ -790,7 +793,7 @@ export class CodexAcpClient {
         const additionalDirectories = readAdditionalDirectories(request.cwd, request.additionalDirectories, request._meta);
         await this.refreshSkills(request.cwd, additionalDirectories);
 
-        const {config, skippedMcpServers, defaultPermissionProfileId, ...permissionProfileMetadata} =
+        const {config, skippedMcpServers, defaultPermissionProfileId, configuredDaybreak, ...permissionProfileMetadata} =
             await this.createSessionConfig(request.cwd, additionalDirectories, request.mcpServers ?? []);
         const response = await this.resumeThreadWithInstructions({
             excludeTurns: true,
@@ -826,6 +829,7 @@ export class CodexAcpClient {
             models: codexModels,
             ...this.resumedSessionOptions(response, defaultPermissionProfileId, live),
             modelProvider: response.modelProvider,
+            ...daybreakChoice(response.thread.daybreakEnabled, configuredDaybreak),
             thread,
             rewindable: isRewindableThread(response.thread),
             rolloutPath: response.thread.path,
@@ -986,6 +990,9 @@ export class CodexAcpClient {
         const configured = (key: string) => readOption(config =>
             typeof config[key] === "string" ? config[key] : undefined) ?? null;
         const fastMode = readOption(config => recordOrNull(config["features"])?.["fast_mode"]);
+        const savedDaybreak = (thread as (Thread & {daybreakEnabled?: boolean | null}) | null)?.daybreakEnabled;
+        const daybreak = typeof savedDaybreak === "boolean" ? savedDaybreak
+            : readOption(config => typeof config["daybreak"] === "boolean" ? config["daybreak"] : undefined);
         const models = this.filterAvailableModels(catalog);
         // A subscribed or running thread keeps its model on resume. A cold resume uses workspace
         // defaults because getResumeModelProvider always supplies an explicit provider override.
@@ -1009,6 +1016,7 @@ export class CodexAcpClient {
             models,
             currentModelId,
             ...permissions,
+            ...(typeof daybreak === "boolean" ? {daybreakEnabled: daybreak} : {}),
             ...(restored ?? {
                 collaborationMode: saved?.collaborationMode ?? "default",
                 currentServiceTier: fastMode === false ? null : tier,
@@ -1023,7 +1031,7 @@ export class CodexAcpClient {
         const developerInstructions = instructions?.developerInstructions;
         await this.refreshSkills(request.cwd, additionalDirectories);
 
-        const {config, skippedMcpServers, defaultPermissionProfileId: _defaultPermissionProfileId, ...permissionProfileMetadata} =
+        const {config, skippedMcpServers, defaultPermissionProfileId: _defaultPermissionProfileId, configuredDaybreak, ...permissionProfileMetadata} =
             await this.createSessionConfig(request.cwd, additionalDirectories, request.mcpServers ?? []);
         const response = await this.codexClient.threadStart({
             config,
@@ -1047,6 +1055,7 @@ export class CodexAcpClient {
             rolloutPath: response.thread.path,
             modelProvider: response.modelProvider,
             currentServiceTier: response.serviceTier ?? null,
+            ...daybreakChoice(response.thread.daybreakEnabled, configuredDaybreak),
             additionalDirectories,
             skippedMcpServers,
             ...(instructions ? {instructions} : {}),
@@ -1326,7 +1335,8 @@ export class CodexAcpClient {
             }])),
         };
         const configWithWorkspaceRoots = mergeSandboxWorkspaceWriteRoots(mergedConfig, additionalDirectories);
-        const {effectiveConfig, permissionProfileMetadata} = await this.readWorkspaceConfig(projectPath, additionalDirectories);
+        const {effectiveConfig, permissionProfileMetadata: profileMetadata, configuredDaybreak} = await this.readWorkspaceConfig(projectPath, additionalDirectories);
+        const permissionProfileMetadata = {...profileMetadata, ...(configuredDaybreak !== undefined && {configuredDaybreak})};
         if (mcpServers.length === 0) {
             return {config: configWithWorkspaceRoots, skippedMcpServers: [], ...permissionProfileMetadata};
         }
@@ -1402,7 +1412,8 @@ export class CodexAcpClient {
             ...(effectiveConfig?.config?.approval_policy != null && {approvalPolicy: effectiveConfig.config.approval_policy}),
             ...(effectiveConfig?.config?.approvals_reviewer != null && {approvalsReviewer: effectiveConfig.config.approvals_reviewer}),
         };
-        return {effectiveConfig, readOption, permissionProfileMetadata};
+        const configuredDaybreak = readOption(config => typeof config["daybreak"] === "boolean" ? config["daybreak"] : undefined);
+        return {effectiveConfig, readOption, permissionProfileMetadata, configuredDaybreak};
     }
 
     private async fetchPermissionProfiles(projectPath: string): Promise<PermissionProfileSummary[]> {
@@ -1586,6 +1597,7 @@ export class CodexAcpClient {
         shouldCancel?: () => boolean,
         clientUserMessageId?: string,
         stopSignal?: AbortSignal,
+        cyberAccessProgram?: CyberAccessProgram,
     ): Promise<TurnCompletedNotification | null> {
         const input = buildPromptItems(request.prompt);
         const effort = modelId.effort as ReasoningEffort | null; //TODO remove unsafe conversion
@@ -1609,6 +1621,7 @@ export class CodexAcpClient {
             effort: effort,
             model: modelId.model,
             serviceTier: serviceTier,
+            ...(cyberAccessProgram !== undefined ? {cyberAccessProgram} : {}),
             ...(clientUserMessageId !== undefined ? {clientUserMessageId} : {}),
         }, onTurnStarted, shouldCancel, stopSignal);
     }
@@ -1634,6 +1647,18 @@ export class CodexAcpClient {
             }
         }
         return null;
+    }
+
+    /**
+     * Saves the Daybreak choice on the thread and, like `/daybreak` in the Codex CLI, as the
+     * `daybreak` default for new sessions.
+     */
+    async setDaybreakEnabled(sessionId: string, enabled: boolean): Promise<void> {
+        await this.codexClient.threadSetDaybreakEnabled(sessionId, enabled);
+        await this.codexClient.configBatchWrite({
+            edits: [{keyPath: "daybreak", value: enabled, mergeStrategy: "replace"}],
+            reloadUserConfig: true,
+        });
     }
 
     async setCollaborationMode(sessionId: string, mode: ModeKind, currentModelId: string): Promise<void> {
@@ -1826,6 +1851,8 @@ export type SessionConfig = {
     approvalPolicy?: AskForApproval,
     approvalsReviewer?: ApprovalsReviewer,
     permissionProfiles?: PermissionProfileSummary[],
+    /** The `daybreak` config key (CODEX_CONFIG, then config.toml) for threads without a saved choice. */
+    configuredDaybreak?: boolean,
 }
 
 function buildPromptItems(prompt: acp.ContentBlock[]): UserInput[] {
