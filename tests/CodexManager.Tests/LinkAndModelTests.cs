@@ -194,9 +194,33 @@ public class LinkAndModelTests
     [InlineData("/home/me/project", "/mnt/c", @"C:\")]
     [InlineData("/home/me/project", "/home/me/report.html", @"\\wsl.localhost\Debian\home\me\report.html")]
     [InlineData("/home/me/project", "reports/report.html", @"\\wsl.localhost\Debian\home\me\project\reports\report.html")]
+    [InlineData("/home/me/project", "sandbox://reports/full%20report.html#L12", @"\\wsl.localhost\Debian\home\me\project\reports\full report.html")]
     [InlineData("/mnt/k/repos/project", "report.html", @"K:\repos\project\report.html")]
     public void WslLinksUseNativeDrivePathsForWindowsMounts(string workspacePath, string target, string expected) =>
         Assert.Equal(expected, FileLinks.Resolve(target, new("w", "WSL", workspacePath, "Debian")));
+
+    [Trait("Category", "CI")]
+    [AvaloniaTheory]
+    [InlineData("[Read notes](sandbox://docs/release%20notes.md#L4)", "docs/release%20notes.md#L4", "docs/release notes.md")]
+    [InlineData("[Read me](SANDBOX://README.md:12:3)", "./README.md:12:3", "README.md")]
+    [InlineData("<sandbox://src/File.cs>", "src/File.cs", "src/File.cs")]
+    public void SandboxRepoLinksUseRelativeTargets(string markdown, string target, string file)
+    {
+        var link = Assert.Single(new ChatMarkdownEngine().ParseGamutInline(markdown).OfType<CHyperlink>());
+        Assert.Equal(target, link.CommandParameter);
+        var root = Path.GetTempPath();
+        Assert.Equal(Path.GetFullPath(file, root), FileLinks.Resolve(link.CommandParameter, new("w", "Repo", root)));
+    }
+
+    [Trait("Category", "CI")]
+    [Theory]
+    [InlineData("sandbox:///mnt/data/report.txt")]
+    [InlineData("sandbox://%2fetc/passwd")]
+    [InlineData("sandbox://C:/Users/file.txt")]
+    [InlineData("sandbox://docs/%2e%2e/%2e%2e/file.txt")]
+    [InlineData("sandbox://https://example.com")]
+    public void SandboxLinksCannotAliasPathsOutsideTheRepository(string target) =>
+        Assert.Throws<IOException>(() => FileLinks.Resolve(target, new("w", "Repo", Path.GetTempPath())));
 
     [AvaloniaFact]
     public void ModelPickerRefreshesRecentsWhenOpenedWithoutTyping()

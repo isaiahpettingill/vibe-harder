@@ -10,12 +10,29 @@ public static class FileLinks
 {
     public static string CacheDirectory { get; set; } = Path.Combine(Path.GetTempPath(), "VibeHarder-links");
     public static Func<string, Task>? OpenNativeFile { get; set; }
+    private const string SandboxPrefix = "sandbox://";
+    private const string LocationSuffix = @"(?::\d+(?::\d+)?|#L\d+(?:C\d+)?(?:-L?\d+(?:C\d+)?)?)$";
+
+    internal static string NormalizeSandboxLink(string target)
+    {
+        if (!target.StartsWith(SandboxPrefix, StringComparison.OrdinalIgnoreCase)) return target;
+        var relative = target[SandboxPrefix.Length..];
+        var decoded = Uri.UnescapeDataString(relative);
+        var path = Regex.Replace(decoded, LocationSuffix, "");
+        // This alias is for repository files, not sandbox-generated absolute paths or other URLs.
+        if (string.IsNullOrWhiteSpace(path) || path.AsSpan().TrimStart()[0] is '/' or '\\' || path.Contains(':') || path.Any(char.IsControl) ||
+            path.Split('/', '\\').Any(part => part.TrimEnd(' ') == "..")) return target;
+        // A root-level file with a line suffix otherwise looks like a URI scheme.
+        return Uri.TryCreate(relative, UriKind.Absolute, out _) ? "./" + relative : relative;
+    }
+
     public static string Resolve(string target, Workspace workspace)
     {
-        var path = target.Trim();
+        var path = NormalizeSandboxLink(target.Trim());
+        if (path.StartsWith(SandboxPrefix, StringComparison.OrdinalIgnoreCase)) throw new IOException("Unsupported sandbox link.");
         if (Uri.TryCreate(path, UriKind.Absolute, out var uri) && uri.IsFile) path = uri.LocalPath;
         else path = Uri.UnescapeDataString(path);
-        path = Regex.Replace(path, @"(?::\d+(?::\d+)?|#L\d+(?:C\d+)?(?:-L?\d+(?:C\d+)?)?)$", "");
+        path = Regex.Replace(path, LocationSuffix, "");
         if (Regex.IsMatch(path, @"^/[A-Za-z]:[/\\]")) path = path[1..];
         if (workspace.IsWsl && !Regex.IsMatch(path, @"^[A-Za-z]:[/\\]") && !path.StartsWith(@"\\"))
         {
