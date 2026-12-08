@@ -1,0 +1,12 @@
+{
+  "$schema": "./node_modules/nx/schemas/nx-schema.json",
+  "namedInputs": {
+    "default": ["{projectRoot}/**/*"],
+    "production": ["default", "!{projectRoot}/src/__tests__/**/*", "!{projectRoot}/**/*.test.ts"]
+  },
+  "targetDefaults": {
+    "build": { "dependsOn": ["^build"], "inputs": ["production", "^production"], "outputs": ["{projectRoot}/dist"], "cache": true },
+    "typecheck": { "inputs": ["default"], "cache": true },
+    "test": { "dependsOn": ["^build"], "inputs": ["default", "^production"], "cache": true }
+  }
+}

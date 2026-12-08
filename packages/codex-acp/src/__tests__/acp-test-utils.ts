@@ -186,17 +186,19 @@ export function createBaseTestFixture(config: ConnectionConfig): TestFixture {
     };
 }
 
+/** A package binary, from this package or, where npm workspaces hoist it, the repository root. */
+export function nodeBin(name: string): string {
+    const candidates = [process.cwd(), path.resolve(process.cwd(), "..", "..")]
+        .map(root => path.resolve(root, "node_modules", ".bin", name));
+    return candidates.find(candidate => fs.existsSync(candidate) || fs.existsSync(candidate + ".cmd")) ?? candidates[0]!;
+}
+
 /**
  * Creates a test fixture with a real Codex connection.
  * Use for integration tests that need to interact with the actual Codex binary.
  */
 export function createTestFixture(): TestFixture {
-    const bundledCodexPath = path.resolve(
-        process.cwd(),
-        "node_modules",
-        ".bin",
-        process.platform === 'win32' ? "codex.cmd" : "codex",
-    );
+    const bundledCodexPath = nodeBin(process.platform === 'win32' ? "codex.cmd" : "codex");
     const pathToCodex = process.env["CODEX_PATH"] ?? bundledCodexPath;
 
     if (!fs.existsSync(pathToCodex)) {

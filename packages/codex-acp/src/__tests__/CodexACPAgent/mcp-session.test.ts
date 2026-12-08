@@ -1,7 +1,7 @@
 // noinspection ES6RedundantAwait
 
 import {describe, expect, it, vi, beforeEach} from 'vitest';
-import {createTestFixture, type TestFixture} from "../acp-test-utils";
+import {createTestFixture, nodeBin, type TestFixture} from "../acp-test-utils";
 import type {McpServerStdio} from "@agentclientprotocol/sdk/unstable";
 
 describe('MCP session configuration', { timeout: 40_000 }, () => {
@@ -19,7 +19,7 @@ describe('MCP session configuration', { timeout: 40_000 }, () => {
 
         fixture.getCodexAcpClient().readAuthRequirement = vi.fn().mockResolvedValue({required: false, account: null});
         const mcpServer: McpServerStdio = {
-            name: "test-mcp", command: "./node_modules/.bin/mcp-hello-world", args: ["example"], env: [{name:"example", value: "example"}]
+            name: "test-mcp", command: nodeBin("mcp-hello-world"), args: ["example"], env: [{name:"example", value: "example"}]
         };
 
         const newSessionResponse = await codexAcpAgent.newSession({cwd: "", mcpServers: [mcpServer]});
@@ -37,7 +37,7 @@ describe('MCP session configuration', { timeout: 40_000 }, () => {
 
         fixture.getCodexAcpClient().readAuthRequirement = vi.fn().mockResolvedValue({required: false, account: null});
         const mcpServer: McpServerStdio = {
-            name: "test-mcp", command: "./node_modules/.bin/mcp-hello-world", args: ["example"], env: [{name:"example", value: "example"}]
+            name: "test-mcp", command: nodeBin("mcp-hello-world"), args: ["example"], env: [{name:"example", value: "example"}]
         };
 
         const newSessionResponse = await codexAcpAgent.newSession({cwd: "", mcpServers: [mcpServer]});

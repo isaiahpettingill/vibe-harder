@@ -2,6 +2,8 @@
 
 Vibe Harder is a C#/Avalonia (.NET 11, native AOT) desktop app with Android and browser clients. Source is in `src/`, tests in `tests/CodexManager.Tests` (xUnit v3 with Avalonia.Headless; `fake-acp.mjs` is a scripted agent used by integration tests).
 
+The repository is an Nx monorepo with npm workspaces. Projects: `vibe-harder` (the .NET app, `src/CodexManager/project.json`) and `codex-acp` (`packages/codex-acp`, our fork of `@agentclientprotocol/codex-acp`, which adds Daybreak). The app embeds the adapter's bundle as `Assets/Agents/codex-acp.mjs`; building the app runs `npm run build` for it. The fork is a `git subtree` of the upstream repository: take upstream changes with `git subtree pull --prefix=packages/codex-acp https://github.com/agentclientprotocol/codex-acp.git <tag> --squash`. Follow `packages/codex-acp/AGENTS.md` for work inside the fork, and run its tests with `npx nx run-many -t typecheck,test -p codex-acp`. On Windows, some upstream tests fail the same way without our changes; compare against a run of the unmodified upstream tag.
+
 ## Tests
 
 Tests model how the system behaves as data passes through it. Write them data-oriented: the cases are data (`[Theory]`/`[AvaloniaTheory]` with `InlineData`/`MemberData`, or a table of input → expected behaviour) flowing through the real code path, with assertions on observable behaviour and output.

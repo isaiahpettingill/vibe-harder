@@ -1,0 +1,21 @@
+{
+  "$schema": "../../node_modules/nx/schemas/project-schema.json",
+  "name": "vibe-harder",
+  "projectType": "application",
+  "implicitDependencies": ["codex-acp"],
+  "targets": {
+    "build": {
+      "executor": "nx:run-commands",
+      "dependsOn": ["^build"],
+      "options": { "command": "dotnet build src/CodexManager", "cwd": "{workspaceRoot}" },
+      "cache": false
+    },
+    "test": {
+      "executor": "nx:run-commands",
+      "dependsOn": ["^build"],
+      "options": { "command": "dotnet test tests/CodexManager.Tests", "cwd": "{workspaceRoot}" },
+      "configurations": { "ci": { "command": "dotnet test tests/CodexManager.Tests --filter \"Category=CI\"" } },
+      "cache": false
+    }
+  }
+}

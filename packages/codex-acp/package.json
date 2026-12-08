@@ -1,10 +1,7 @@
 {
   "name": "@agentclientprotocol/codex-acp",
-  "publishConfig": {
-    "access": "public"
-  },
   "version": "2.13.0",
-  "description": "",
+  "description": "Vibe Harder fork of @agentclientprotocol/codex-acp with Daybreak support",
   "main": "dist/index.js",
   "bin": {
     "codex-acp": "dist/index.js"
@@ -75,5 +72,14 @@
     "open": "^11.0.1",
     "vscode-jsonrpc": "^9.0.1",
     "zod": "^4.0.0"
+  },
+  "private": true,
+  "nx": {
+    "name": "codex-acp",
+    "targets": {
+      "test": {
+        "cache": false
+      }
+    }
   }
 }

@@ -1,8 +1,11 @@
 {
-  "name": "codex_manager",
+  "name": "vibe-harder",
   "version": "1.0.0",
-  "description": "Pinned ACP adapter and integration probe for the Avalonia Vibe Harder",
+  "description": "Vibe Harder monorepo: the Avalonia app and the Codex ACP adapter it ships",
   "private": true,
+  "workspaces": [
+    "packages/*"
+  ],
   "scripts": {
     "avalonia-docs": "node tools/avalonia-docs.mjs",
     "probe": "node tools/acp-probe.mjs"
@@ -11,7 +14,7 @@
   "author": "",
   "license": "MIT",
   "type": "commonjs",
-  "dependencies": {
-    "@agentclientprotocol/codex-acp": "1.11.0"
+  "devDependencies": {
+    "nx": "24.1.0"
   }
 }
