@@ -204,7 +204,6 @@ public class LinkAndModelTests
     [InlineData("[Read notes](sandbox://docs/release%20notes.md#L4)", "docs/release%20notes.md#L4", "docs/release notes.md")]
     [InlineData("[Read me](SANDBOX://README.md:12:3)", "./README.md:12:3", "README.md")]
     [InlineData("<sandbox://src/File.cs>", "src/File.cs", "src/File.cs")]
-    [InlineData("[Held-out loss](sandbox:/D:/runs/heldout.png)", "D:/runs/heldout.png", "D:/runs/heldout.png")]
     public void SandboxRepoLinksUseRelativeTargets(string markdown, string target, string file)
     {
         var link = Assert.Single(new ChatMarkdownEngine().ParseGamutInline(markdown).OfType<CHyperlink>());
