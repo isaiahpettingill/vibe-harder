@@ -5,6 +5,18 @@ namespace CodexManager;
 
 public partial class MainView
 {
+    private void HookWaitsChanged(Chat chat)
+    {
+        if (!closing && !uiSleeping && ReferenceEquals(current, chat)) { UpdateHookIndicators(); UpdateQueue(); }
+    }
+
+    private void UpdateHookIndicators() => chatComposer.HookPanel.ShowHooks(current switch
+    {
+        { Archived: false, IsRemote: true } remote => remote.RemoteHookWaits,
+        { Archived: false } local => HookWaits.Pending(store, local),
+        _ => []
+    });
+
     private Chat? scheduledChat;
     private bool scheduledSendsChanged;
     private ScheduledSend[] displayedScheduledSends = [];

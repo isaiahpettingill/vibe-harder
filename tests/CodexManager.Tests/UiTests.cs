@@ -14,6 +14,38 @@ public class UiTests
 {
     [Trait("Category", "CI")]
     [AvaloniaTheory]
+    [InlineData("build/artifact/ready")]
+    [InlineData("release/windows/finished")]
+    public async Task HookRegistrationAppearsInTheOwningChatAndClearsWhenCanceled(string hook)
+    {
+        var store = new Store(Directory.CreateTempSubdirectory("hook-indicator-").FullName);
+        store.Setting("remoteEnabled", "0");
+        var workspace = new Workspace("w", "Workspace", store.DirectoryPath);
+        var chat = new Chat { WorkspaceId = workspace.Id };
+        store.Save(workspace); store.Save(chat);
+        var window = new MainWindow(store); window.Show();
+        var closed = new TaskCompletionSource(); window.Closed += (_, _) => closed.TrySetResult();
+        var token = TestContext.Current.CancellationToken;
+        try
+        {
+            var panel = Named<Expander>(window, "HookPanel");
+            Task Set(bool cancel) => CliPipe.Request(store.DirectoryPath, new()
+            {
+                ["method"] = "hook/wait", ["chatId"] = chat.Id, ["hook"] = hook, ["cancel"] = cancel
+            }, token);
+            Assert.False(panel.IsVisible);
+            await Set(false);
+            Assert.True(panel.IsVisible);
+            panel.IsExpanded = true;
+            window.UpdateLayout();
+            await Set(true);
+            Assert.False(panel.IsVisible);
+        }
+        finally { window.RequestExit(); await closed.Task.WaitAsync(TimeSpan.FromSeconds(5), token); }
+    }
+
+    [Trait("Category", "CI")]
+    [AvaloniaTheory]
     [InlineData(false)]
     [InlineData(true)]
     public void CostHistoryBuildsWithAndWithoutReportedCosts(bool reported)

@@ -99,7 +99,7 @@ public sealed partial class RemoteView : UserControl, IDisposable
     {
         indicatorSummary = summary;
         var hideIssues = preferences?.Setting(MainView.HideIssuesKey) == "1";
-        var snapshot = summary is null ? null : hideIssues + "\n" + string.Join("\n", new[] { "pullRequests", "issues", "pullRequestWaits", "scheduled", "scheduledSends" }.Select(key => summary[key]?.ToJsonString()));
+        var snapshot = summary is null ? null : hideIssues + "\n" + string.Join("\n", new[] { "pullRequests", "issues", "pullRequestWaits", "hookWaits", "scheduled", "scheduledSends" }.Select(key => summary[key]?.ToJsonString()));
         if (snapshot == indicatorSnapshot) return;
         indicatorSnapshot = snapshot;
         RemoteIndicatorViews.ShowGitHub(githubIndicatorRows, summary, async uri =>
@@ -107,6 +107,7 @@ public sealed partial class RemoteView : UserControl, IDisposable
             if (TopLevel.GetTopLevel(this)?.Launcher is { } launcher) await launcher.LaunchUriAsync(uri);
         }, hideIssues);
         if (githubIndicators is not null) githubIndicators.IsVisible = githubIndicatorRows.Children.Count > 0;
+        chatComposer.HookPanel.ShowHooks(summary is null ? [] : RemoteChatIndicators.Hooks(summary));
         RemoteIndicatorViews.ShowScheduled(chatComposer, summary is null ? 0 : RemoteChatIndicators.ScheduledCount(summary),
             summary is null ? [] : RemoteChatIndicators.Scheduled(summary));
     }

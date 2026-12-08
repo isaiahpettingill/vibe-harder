@@ -215,6 +215,7 @@ public partial class MainView : UserControl
         if (!OperatingSystem.IsAndroid() && !OperatingSystem.IsBrowser()) InitializeSchedule();
         remoteSessions.Changed += BuildWorkspaceTree;
         remoteSessions.PullRequestWaits.Changed += PullRequestWaitsChanged;
+        remoteSessions.Hooks.Changed += HookWaitsChanged;
         HostTerminals.Changed += HostTerminalsChanged;
         // Paired phones that registered for UnifiedPush get the same notifications.
         if (!remoteOnly) ChatNotifications.Push = (chat, title) => UnifiedPushHost.Notify(RemoteServer.DirectoryPath, title, chat.Title, chat.Id);
@@ -741,6 +742,7 @@ public partial class MainView : UserControl
         UpdateSlashCommands();
         UpdateQueue();
         UpdateScheduledSends();
+        UpdateHookIndicators();
         ConfigOptionsPanel.IsEnabled = current is not null && runtimes.GetValueOrDefault(current.Id) is { IsConnected: true, IsConfiguring: false, IsReconnecting: false, IsLoadingHistory: false };
         if (!ReferenceEquals(configChat, current) || configVersion != (current?.ConfigVersion ?? -1))
         {
@@ -2006,6 +2008,7 @@ public partial class MainView : UserControl
             ReleaseTray();
             remoteSessions.Changed -= BuildWorkspaceTree;
             remoteSessions.PullRequestWaits.Changed -= PullRequestWaitsChanged;
+            remoteSessions.Hooks.Changed -= HookWaitsChanged;
             MessageList.ItemsSource = null; AttachmentList.ItemsSource = null;
             runtimes.Clear(); terminals.Clear(); loginSessions.Clear(); discoveries.Clear(); workspaceClosures.Clear();
             foreach (var owned in desktopWindow!.OwnedWindows.ToArray()) owned.Close();

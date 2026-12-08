@@ -44,5 +44,10 @@ public sealed class HookWaitTests
         if (matched) Assert.Contains(key, Assert.Single(waiting.QueuedInputs).Text);
         else Assert.Empty(waiting.QueuedInputs);
         Assert.Equal(!cancel && !matched, HookWaits.IsWaiting(reopened, waiting));
+        var summary = new JsonObject();
+        RemoteChatIndicators.Write(reopened, waiting, host.Schedules, host.PullRequestWaits, summary, detail: true);
+        var paired = new Chat { WorkspaceId = workspace.Id };
+        RemoteChatIndicators.Apply(paired, summary);
+        Assert.Equal(!cancel && !matched ? [key] : Array.Empty<string>(), paired.RemoteHookWaits);
     }
 }

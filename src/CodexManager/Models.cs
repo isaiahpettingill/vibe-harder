@@ -73,6 +73,7 @@ public sealed class Chat : Observable
     public int PullRequestVersion { get; private set; }
     internal DateTimeOffset? PullRequestOpenedAt { get; set; }
     private string[] remotePullRequestWaits = [];
+    internal string[] RemoteHookWaits { get; set; } = [];
     internal string[] RemotePullRequestWaits { get => remotePullRequestWaits; set => Set(ref remotePullRequestWaits, value); }
     internal RemoteScheduledIndicator[] RemoteScheduledIndicators { get; set; } = [];
     private long recentPullRequest;

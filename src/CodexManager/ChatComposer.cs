@@ -16,6 +16,7 @@ public sealed class ChatComposer : Border
     public Expander QueuePanel { get; }
     public StackPanel QueueItems { get; } = new();
     public Expander ScheduledPanel { get; }
+    internal HookIndicatorPanel HookPanel { get; } = new();
     public StackPanel ScheduledItems { get; } = new() { Name = "ScheduledItems", Spacing = 4 };
     public TextBlock AttachmentError { get; } = new() { TextWrapping = TextWrapping.Wrap, FontSize = 11, IsVisible = false };
     public ItemsControl AttachmentList { get; }
@@ -93,7 +94,7 @@ public sealed class ChatComposer : Border
             Spacing = 6,
             Children =
             {
-                new SlashCommandOverlay(Editor, SlashCommands), QueuePanel, OpenPromptDocumentList, ScheduledPanel, AttachmentError, AttachmentList, prompt,
+                new SlashCommandOverlay(Editor, SlashCommands), QueuePanel, OpenPromptDocumentList, ScheduledPanel, HookPanel, AttachmentError, AttachmentList, prompt,
                 new Grid { ColumnDefinitions = new("*,Auto"), ColumnSpacing = 6, Children = { ConfigOptions, OptionsSummary, actions } }
             }
         };
@@ -139,5 +140,5 @@ public sealed class ChatComposer : Border
         return chip;
     }
     // XAML name scopes are sealed after loading, so hosts resolve the parts' names here.
-    public Control? Part(string name) => new Control[] { this, SlashCommands, QueuePanel, QueueItems, ScheduledPanel, ScheduledItems, AttachmentList, Editor, ConfigOptions, OptionsSummary, SpeakButton, AttachButton, ScheduleButton, SendButton, PopOutPrompt }.FirstOrDefault(c => c.Name == name);
+    public Control? Part(string name) => new Control[] { this, SlashCommands, QueuePanel, QueueItems, ScheduledPanel, ScheduledItems, HookPanel, AttachmentList, Editor, ConfigOptions, OptionsSummary, SpeakButton, AttachButton, ScheduleButton, SendButton, PopOutPrompt }.FirstOrDefault(c => c.Name == name);
 }

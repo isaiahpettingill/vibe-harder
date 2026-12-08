@@ -15,6 +15,7 @@ internal static class RemoteChatIndicators
         summary["pullRequestWaits"] = new JsonArray(waits.Pending(chat).Select(url => (JsonNode)JsonValue.Create(url)!).ToArray());
         summary["pullRequestOpenedAt"] = chat.PullRequestOpenedAt?.ToString("O");
         if (!detail) return;
+        summary["hookWaits"] = new JsonArray(HookWaits.Pending(store, chat).Select(hook => (JsonNode)JsonValue.Create(hook)!).ToArray());
         summary["scheduledSends"] = new JsonArray(schedules.ForChat(chat.Id).Select(send => (JsonNode)new JsonObject
         {
             ["preview"] = Preview(send), ["due"] = send.WaitingForRun ? null : send.Due.ToString("O"),
@@ -42,6 +43,8 @@ internal static class RemoteChatIndicators
         .Select(issue => new ChatIssue(Text(issue["url"])!, Text(issue["title"]) ?? Text(issue["url"])!, Text(issue["state"])!)).ToArray();
     internal static string[] Waits(JsonNode summary) => summary["pullRequestWaits"] is JsonArray waits
         ? waits.Select(Text).OfType<string>().Where(ChatPullRequests.ValidUrl).Distinct(StringComparer.OrdinalIgnoreCase).ToArray() : [];
+    internal static string[] Hooks(JsonNode summary) => summary["hookWaits"] is JsonArray hooks
+        ? hooks.Select(Text).OfType<string>().Where(hook => hook.Length is > 0 and <= 128).Distinct(StringComparer.Ordinal).Take(10).ToArray() : [];
     internal static int ScheduledCount(JsonNode summary) => summary["scheduled"] is JsonValue value && value.TryGetValue<int>(out var count) ? Math.Max(0, count) : 0;
     internal static RemoteScheduledIndicator[] Scheduled(JsonNode summary) => Rows(summary["scheduledSends"]).Select(send => new RemoteScheduledIndicator(
         Text(send["preview"]) ?? "", DateTimeOffset.TryParse(Text(send["due"]), out var due) ? due : null,
@@ -59,6 +62,7 @@ internal static class RemoteChatIndicators
         if (!chat.Issues.SequenceEqual(issues)) { chat.Issues.Clear(); chat.Issues.AddRange(issues); }
         var waits = Waits(summary);
         if (!chat.RemotePullRequestWaits.SequenceEqual(waits)) chat.RemotePullRequestWaits = waits;
+        if (summary["hookWaits"] is JsonArray) chat.RemoteHookWaits = Hooks(summary);
         if (summary["scheduledSends"] is JsonArray) chat.RemoteScheduledIndicators = Scheduled(summary);
         chat.PullRequestOpenedAt = DateTimeOffset.TryParse(Text(summary["pullRequestOpenedAt"]), out var opened) ? opened : null;
     }

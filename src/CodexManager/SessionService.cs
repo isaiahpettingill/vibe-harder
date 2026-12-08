@@ -68,7 +68,7 @@ public sealed class SessionService(Store store, IList<Workspace> workspaces, ILi
     }
     internal PullRequestWaits PullRequestWaits { get; } = new(store, workspaces, chats, runtime);
 
-    private HookWaits Hooks { get; } = new(store, workspaces, chats, runtime);
+    internal HookWaits Hooks { get; } = new(store, workspaces, chats, runtime);
 
     public async Task<JsonNode?> HandleLocal(JsonObject request)
     {
