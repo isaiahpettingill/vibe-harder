@@ -204,6 +204,7 @@ public class LinkAndModelTests
     [InlineData("[Read notes](sandbox://docs/release%20notes.md#L4)", "docs/release%20notes.md#L4", "docs/release notes.md")]
     [InlineData("[Read me](SANDBOX://README.md:12:3)", "./README.md:12:3", "README.md")]
     [InlineData("<sandbox://src/File.cs>", "src/File.cs", "src/File.cs")]
+    [InlineData("[Held-out loss](sandbox:/D:/runs/heldout.png)", "D:/runs/heldout.png", "D:/runs/heldout.png")]
     public void SandboxRepoLinksUseRelativeTargets(string markdown, string target, string file)
     {
         var link = Assert.Single(new ChatMarkdownEngine().ParseGamutInline(markdown).OfType<CHyperlink>());
@@ -212,14 +213,26 @@ public class LinkAndModelTests
         Assert.Equal(Path.GetFullPath(file, root), FileLinks.Resolve(link.CommandParameter, new("w", "Repo", root)));
     }
 
+    // Codex prefixes absolute file links with sandbox: too; they open the same file as the bare path.
     [Trait("Category", "CI")]
     [Theory]
-    [InlineData("sandbox:///mnt/data/report.txt")]
-    [InlineData("sandbox://%2fetc/passwd")]
-    [InlineData("sandbox://C:/Users/file.txt")]
-    [InlineData("sandbox://docs/%2e%2e/%2e%2e/file.txt")]
+    [InlineData("sandbox:/D:/runs/factorized_run/heldout.png", "D:/runs/factorized_run/heldout.png")]
+    [InlineData("sandbox:/abs/path/app.py:12", "/abs/path/app.py")]
+    [InlineData("sandbox:///mnt/data/report.txt", "/mnt/data/report.txt")]
+    [InlineData("sandbox://C:/Users/file.txt", "C:/Users/file.txt")]
+    [InlineData("SANDBOX:/D:/repo/notes%20v2.md#L3", "D:/repo/notes v2.md")]
+    public void SandboxLinksOpenTheBarePath(string target, string path)
+    {
+        var workspace = new Workspace("w", "Repo", Path.GetTempPath());
+        Assert.Equal(FileLinks.Resolve(path, workspace), FileLinks.Resolve(target, workspace));
+    }
+
+    [Trait("Category", "CI")]
+    [Theory]
     [InlineData("sandbox://https://example.com")]
-    public void SandboxLinksCannotAliasPathsOutsideTheRepository(string target) =>
+    [InlineData("sandbox:mailto:me@example.com")]
+    [InlineData("sandbox://")]
+    public void SandboxLinksDoNotWrapOtherUrls(string target) =>
         Assert.Throws<IOException>(() => FileLinks.Resolve(target, new("w", "Repo", Path.GetTempPath())));
 
     [AvaloniaFact]

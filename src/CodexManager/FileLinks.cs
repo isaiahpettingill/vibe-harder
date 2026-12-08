@@ -10,20 +10,23 @@ public static class FileLinks
 {
     public static string CacheDirectory { get; set; } = Path.Combine(Path.GetTempPath(), "VibeHarder-links");
     public static Func<string, Task>? OpenNativeFile { get; set; }
-    private const string SandboxPrefix = "sandbox://";
+    private const string SandboxPrefix = "sandbox:";
     private const string LocationSuffix = @"(?::\d+(?::\d+)?|#L\d+(?:C\d+)?(?:-L?\d+(?:C\d+)?)?)$";
 
+    // Codex writes file links as sandbox:/abs/path, sandbox:/D:/path or sandbox://relative/path.
+    // The prefix is stripped so they open like the plain path; another URL behind it stays unsupported.
     internal static string NormalizeSandboxLink(string target)
     {
         if (!target.StartsWith(SandboxPrefix, StringComparison.OrdinalIgnoreCase)) return target;
-        var relative = target[SandboxPrefix.Length..];
-        var decoded = Uri.UnescapeDataString(relative);
-        var path = Regex.Replace(decoded, LocationSuffix, "");
-        // This alias is for repository files, not sandbox-generated absolute paths or other URLs.
-        if (string.IsNullOrWhiteSpace(path) || path.AsSpan().TrimStart()[0] is '/' or '\\' || path.Contains(':') || path.Any(char.IsControl) ||
-            path.Split('/', '\\').Any(part => part.TrimEnd(' ') == "..")) return target;
+        var path = target[SandboxPrefix.Length..];
+        if (path.StartsWith("//", StringComparison.Ordinal)) path = path[2..];
+        if (Regex.IsMatch(path, @"^/[A-Za-z]:[/\\]")) path = path[1..];
+        var decoded = Regex.Replace(Uri.UnescapeDataString(path), LocationSuffix, "");
+        if (string.IsNullOrWhiteSpace(decoded) || decoded.Any(char.IsControl) || Regex.IsMatch(decoded, @"^[A-Za-z][A-Za-z0-9+.-]+:")) return target;
+        // Resolve reads a drive path as a file URI, which keeps percent escapes.
+        if (path[0] is '/' or '\\' || Regex.IsMatch(path, @"^[A-Za-z]:[/\\]")) return Uri.UnescapeDataString(path);
         // A root-level file with a line suffix otherwise looks like a URI scheme.
-        return Uri.TryCreate(relative, UriKind.Absolute, out _) ? "./" + relative : relative;
+        return Uri.TryCreate(path, UriKind.Absolute, out _) ? "./" + path : path;
     }
 
     public static string Resolve(string target, Workspace workspace)
