@@ -1,0 +1,56 @@
+[
+  {
+    "terminalId": "item-shell",
+    "command": "npm test",
+    "cwd": "/workspace",
+    "sessionUpdate": "terminal_update"
+  },
+  {
+    "toolCallId": "item-shell",
+    "title": "npm test",
+    "kind": "execute",
+    "status": "in_progress",
+    "content": [
+      {
+        "terminalId": "item-shell",
+        "type": "terminal"
+      }
+    ],
+    "rawInput": {
+      "command": "npm test",
+      "cwd": "/workspace"
+    },
+    "sessionUpdate": "tool_call_update"
+  },
+  {
+    "terminalId": "item-shell",
+    "data": "UEFTUyBhLnRlc3QudHMNCg==",
+    "sessionUpdate": "terminal_output_chunk",
+    "decoded": "PASS a.test.ts\r\n"
+  },
+  {
+    "terminalId": "item-shell",
+    "data": "VGVzdHM6IDEgcGFzc2VkIOKckw0K",
+    "sessionUpdate": "terminal_output_chunk",
+    "decoded": "Tests: 1 passed ✓\r\n"
+  },
+  {
+    "terminalId": "item-shell",
+    "data": "DQpxDQo=",
+    "sessionUpdate": "terminal_output_chunk",
+    "decoded": "\r\nq\r\n"
+  },
+  {
+    "terminalId": "item-shell",
+    "exitStatus": {
+      "exitCode": 0,
+      "signal": null
+    },
+    "sessionUpdate": "terminal_update"
+  },
+  {
+    "toolCallId": "item-shell",
+    "status": "completed",
+    "sessionUpdate": "tool_call_update"
+  }
+]

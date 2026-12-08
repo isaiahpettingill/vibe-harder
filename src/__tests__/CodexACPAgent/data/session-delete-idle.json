@@ -1,0 +1,33 @@
+{
+  "eventType": "request",
+  "method": "thread/backgroundTerminals/list",
+  "params": {
+    "threadId": "session-id",
+    "cursor": null
+  }
+}
+{
+  "eventType": "response",
+  "data": [],
+  "nextCursor": null
+}
+{
+  "eventType": "request",
+  "method": "thread/unsubscribe",
+  "params": {
+    "threadId": "session-id"
+  }
+}
+{
+  "eventType": "response"
+}
+{
+  "eventType": "request",
+  "method": "thread/archive",
+  "params": {
+    "threadId": "session-id"
+  }
+}
+{
+  "eventType": "response"
+}
