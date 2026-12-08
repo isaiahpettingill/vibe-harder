@@ -154,7 +154,7 @@ public sealed class ChatMarkdownEngine : IMarkdownEngine2
                         : emphasis.DelimiterCount == 2 ? new CBold(children) : new CItalic(children));
                     break;
                 case LinkInline link:
-                    var url = link.GetDynamicUrl?.Invoke() ?? link.Url ?? "";
+                    var url = FileLinks.NormalizeSandboxLink(link.GetDynamicUrl?.Invoke() ?? link.Url ?? "");
                     if (link.IsImage)
                     {
                         var alt = string.Concat(link.Descendants<LiteralInline>().Select(l => l.Content.ToString()));
@@ -170,9 +170,10 @@ public sealed class ChatMarkdownEngine : IMarkdownEngine2
                     }
                     break;
                 case AutolinkInline link:
-                    if (!link.IsEmail && ChatImages.IsImageLink(link.Url)) images?.Add((link.Url, ""));
-                    var target = link.IsEmail ? "mailto:" + link.Url : link.Url;
-                    var display = new CRun { Text = link.Url };
+                    var address = FileLinks.NormalizeSandboxLink(link.Url);
+                    if (!link.IsEmail && ChatImages.IsImageLink(address)) images?.Add((address, ""));
+                    var target = link.IsEmail ? "mailto:" + address : address;
+                    var display = new CRun { Text = address };
                     result.Add(!LinkAgentRules && AgentRuleLinks.Parse(target) is not null ? display : Link([display], target));
                     break;
                 case HtmlEntityInline entity:
