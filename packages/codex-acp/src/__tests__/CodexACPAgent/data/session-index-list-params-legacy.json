@@ -1,0 +1,26 @@
+{
+  "airWithoutSessionIndex": {
+    "cursor": "cursor-1",
+    "sortKey": "recency_at",
+    "modelProviders": [],
+    "sourceKinds": [
+      "cli",
+      "vscode",
+      "appServer",
+      "unknown"
+    ],
+    "useStateDbOnly": true
+  },
+  "plain": {
+    "cursor": "cursor-1",
+    "sortKey": "recency_at",
+    "modelProviders": [],
+    "sourceKinds": [
+      "cli",
+      "vscode",
+      "appServer",
+      "unknown"
+    ],
+    "useStateDbOnly": true
+  }
+}
