@@ -15,6 +15,9 @@ public sealed class AcpToolCall
     public string Input { get; private set; } = "";
     public string Content { get; private set; } = "";
     public string RawOutput { get; private set; } = "";
+    private string? toolName;
+    private string[] createdPullRequestUrls = [];
+    private bool toolReturnedError;
     public bool Backgrounded { get; private set; }
     // The background task this call started, or that this card stands for.
     public string? TaskState { get; private set; }
@@ -45,24 +48,41 @@ public sealed class AcpToolCall
         if (update.TryGetProperty("title", out var title) && title.ValueKind == JsonValueKind.String) Title = title.GetString() ?? Title;
         if (update.TryGetProperty("status", out var status) && status.ValueKind == JsonValueKind.String) Status = status.GetString() ?? Status;
         if (update.TryGetProperty("rawInput", out var input) && input.ValueKind is JsonValueKind.Object or JsonValueKind.Array or JsonValueKind.String)
+        {
             Input = "\n\n```\n" + InputText(input) + "\n```";
+            if (input.ValueKind == JsonValueKind.Object && input.TryGetProperty("tool", out var tool) && tool.ValueKind == JsonValueKind.String)
+                toolName = tool.GetString();
+        }
         if (update.TryGetProperty("content", out var contents) && contents.ValueKind == JsonValueKind.Array) Content = ContentText(contents);
-        if (update.TryGetProperty("rawOutput", out var rawOutput)) RawOutput = OutputText(rawOutput);
+        if (update.TryGetProperty("rawOutput", out var rawOutput))
+        {
+            RawOutput = OutputText(rawOutput);
+            if (IsPullRequestTool())
+            {
+                toolReturnedError = ToolError(rawOutput);
+                createdPullRequestUrls = toolReturnedError ? [] : PullRequestUrls(rawOutput.GetRawText());
+            }
+        }
         if (update.TryGetProperty("_meta", out var meta) && meta.ValueKind == JsonValueKind.Object) MergeMeta(meta);
     }
     public string? CreatedGitHubPullRequest() => CreatedGitHubPullRequests().FirstOrDefault();
     public string[] CreatedGitHubPullRequests()
     {
-        if (Status != "completed" || Backgrounded || ExitCode is not (null or 0)) return [];
+        if (Status != "completed" || Backgrounded || ExitCode is not (null or 0) || toolReturnedError) return [];
         var command = Input.Length > 0 ? Input : Title;
-        var options = System.Text.RegularExpressions.RegexOptions.CultureInvariant;
-        var timeout = TimeSpan.FromMilliseconds(100);
-        if (!System.Text.RegularExpressions.Regex.IsMatch(command,
-            @"(?:^|[\n;&|])\s*gh\s+(?:(?:--repo|-R)\s+\S+\s+)?pr\s+create(?:\s|$)", options, timeout)) return [];
-        var matches = System.Text.RegularExpressions.Regex.Matches(Content + "\n" + output + "\n" + RawOutput,
-            @"https://github\.com/[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+/pull/[1-9][0-9]*(?![0-9])", options, timeout);
-        return matches.Select(match => match.Value).Distinct(StringComparer.Ordinal).ToArray();
+        if (!IsPullRequestTool() && !PullRequestCreation.IsCommand(command)) return [];
+        return PullRequestUrls(Content + "\n" + output + "\n" + RawOutput).Concat(createdPullRequestUrls).Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
     }
+    private bool IsPullRequestTool() => PullRequestCreation.IsTool(toolName ?? Title);
+    private static string[] PullRequestUrls(string text) => PullRequestCreation.Urls(text);
+    private static bool ToolError(JsonElement value)
+    {
+        if (value.ValueKind != JsonValueKind.Object) return false;
+        if (value.TryGetProperty("error", out var error) && error.ValueKind is not (JsonValueKind.Null or JsonValueKind.Undefined) ||
+            value.TryGetProperty("isError", out var isError) && isError.ValueKind == JsonValueKind.True) return true;
+        return value.TryGetProperty("result", out var result) && ToolError(result);
+    }
+
     // A merge the agent ran itself; the app updates that pull request now instead of waiting for the next GitHub poll.
     // References are full URLs, or "#<number>" when the repository is not named by the command or its output.
     public string[] MergedGitHubPullRequests()
@@ -145,6 +165,15 @@ public sealed class AcpToolCall
             details.Append(Fence((outputTrimmed ? "…\n" : "") + output.ToString().TrimEnd('\n'), "console"));
         }
         if (details.Length == 0 && RawOutput.Length > 0) details.Append(RawOutput);
+        if (Status == "completed" && !toolReturnedError && createdPullRequestUrls.Length > 0)
+        {
+            var rendered = details.ToString();
+            foreach (var url in createdPullRequestUrls.Where(url => !rendered.Contains(url, StringComparison.OrdinalIgnoreCase)))
+            {
+                if (details.Length > 0) details.Append("\n\n");
+                details.Append(url);
+            }
+        }
         foreach (var path in ImageFiles.Values)
         {
             if (details.Length > 0) details.Append("\n\n");

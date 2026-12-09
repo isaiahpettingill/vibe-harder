@@ -73,6 +73,8 @@ public class AirTests
     [InlineData("gh pr create --fill", "completed", 1, "https://github.com/org/repo/pull/12", false)]
     [InlineData("gh pr create --fill", "in_progress", null, "https://github.com/org/repo/pull/12", false)]
     [InlineData("gh pr create --fill", "completed", 0, "authentication failed", false)]
+    [InlineData("python3 - <<'PY'\n    subprocess.run([\"gh\", \"pr\", \"create\", \"--fill\"], check=True)\nPY", "completed", 0, "https://github.com/org/repo/pull/12", true)]
+    [InlineData("python3 - <<'PY'\n    print(['gh', 'pr', 'create'])\nPY", "completed", 0, "https://github.com/org/repo/pull/12", false)]
     [InlineData("gh pr view", "completed", 0, "https://github.com/org/repo/pull/12", false)]
     [InlineData("echo gh pr create", "completed", 0, "https://github.com/org/repo/pull/12", false)]
     [InlineData("gh pr create", "completed", 0, "https://example.com/org/repo/pull/12", false)]
@@ -85,6 +87,26 @@ public class AirTests
         if (exitCode is { } code) completion["_meta"] = new JsonObject { ["terminal_exit"] = new JsonObject { ["exit_code"] = code } };
         call.Merge(Json(completion.ToJsonString()));
         Assert.Equal(expected ? "https://github.com/org/repo/pull/12" : null, call.CreatedGitHubPullRequest());
+        if (expected) Assert.Equal("https://github.com/org/repo/pull/12", AcpToolCall.FromText(call.Render()).CreatedGitHubPullRequest());
+    }
+
+    [Trait("Category", "CI")]
+    [Theory]
+    [InlineData("github: create_pull_request", "create_pull_request", false, true)]
+    [InlineData("mcp__github__create_pull_request", null, false, true)]
+    [InlineData("github: create_pull_request", "create_pull_request", true, false)]
+    [InlineData("github: pull_request_read", "pull_request_read", false, false)]
+    public void PullRequestToolsTrackSuccessfulStructuredResults(string title, string? tool, bool error, bool expected)
+    {
+        var call = new AcpToolCall();
+        call.Merge(Json(new JsonObject { ["title"] = title, ["rawInput"] = new JsonObject { ["tool"] = tool } }.ToJsonString()));
+        var output = new JsonObject { ["result"] = new JsonObject
+        {
+            ["content"] = new JsonArray(new JsonObject { ["type"] = "text", ["text"] = "Result" }),
+            ["structuredContent"] = new JsonObject { ["html_url"] = "https://github.com/org/repo/pull/42" }, ["isError"] = error
+        } };
+        call.Merge(Json(new JsonObject { ["status"] = "completed", ["rawOutput"] = output }.ToJsonString()));
+        Assert.Equal(expected ? "https://github.com/org/repo/pull/42" : null, call.CreatedGitHubPullRequest());
     }
 
     [Trait("Category", "CI")]
