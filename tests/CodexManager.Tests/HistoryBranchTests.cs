@@ -71,6 +71,43 @@ public class HistoryBranchTests
     }
     [Trait("Category", "Integration")]
     [AvaloniaTheory]
+    [InlineData(true, "", "Continue the interrupted turn from where it stopped.")]
+    [InlineData(true, "Try the other approach", "Try the other approach")]
+    [InlineData(false, "", null)]
+    public async Task FullForkContinuesOnlyInTheNewChat(bool running, string text, string? expected)
+    {
+        var (store, workspace, chat, command) = Setup("--exclusive-fork", AgentProvider.Codex); using var dispose = store;
+        await using var source = new ChatRuntime(chat, workspace, store, command);
+        await source.LoadHistory();
+        var chats = new List<Chat> { chat };
+        ChatRuntime? destination = null;
+        using var service = new SessionService(store, [workspace], chats,
+            (target, owner) => ReferenceEquals(target, chat) ? source : destination ??= new ChatRuntime(target, owner, store, command));
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
+        timeout.CancelAfter(TimeSpan.FromSeconds(35));
+        try
+        {
+            var original = running ? source.Send("Keep running", []) : Task.CompletedTask;
+            while (running && !chat.Messages.Any(m => m.Role == "assistant" && m.Text == "New answer")) await Task.Delay(10, timeout.Token);
+            var result = await service.Handle(new() { ["method"] = "history/branch", ["chatId"] = chat.Id, ["fork"] = true, ["text"] = text }).WaitAsync(timeout.Token);
+            await original.WaitAsync(timeout.Token);
+            var fork = chats.Single(item => item.Id == result!["id"]!.GetValue<string>());
+            while (fork.Busy) await Task.Delay(10, timeout.Token);
+            Assert.False(chat.Busy);
+            Assert.NotEqual(chat.SessionId, fork.SessionId);
+            if (expected is null) Assert.Equal(chat.Messages.Select(m => m.Text), fork.Messages.Select(m => m.Text));
+            else
+            {
+                Assert.Contains(fork.Messages, m => m.Role == "user" && m.Text == expected && m.Automated == (text.Length == 0));
+                Assert.DoesNotContain(chat.Messages, m => m.Text == expected);
+                Assert.Equal("New answer", fork.Messages.Last(m => m.Role == "assistant").Text);
+            }
+        }
+        finally { if (destination is not null) await destination.DisposeAsync(); }
+    }
+
+    [Trait("Category", "Integration")]
+    [AvaloniaTheory]
     [InlineData(false)]
     [InlineData(true)]
     public async Task CodexForkRejectsAnEarlierTip(bool stale)

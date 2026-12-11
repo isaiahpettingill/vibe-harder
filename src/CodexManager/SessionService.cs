@@ -273,10 +273,15 @@ public sealed class SessionService(Store store, IList<Workspace> workspaces, ILi
         if (method == "checkpoints/restore") { await active.RestoreCheckpoint(Text("checkpointId")); Changed?.Invoke(); return Summary(chat); }
         if (method == "history/branch")
         {
-            var branch = await active.BranchHistory(request["messageId"]?.GetValue<string>(), request["sequence"]?.GetValue<int>() ?? -1, request["checkpoint"]?.GetValue<string>(), request["fork"]?.GetValue<bool>() ?? false);
-            if (!ReferenceEquals(branch, chat)) chats.Add(branch);
+            var messageId = request["messageId"]?.GetValue<string>();
+            var fork = request["fork"]?.GetValue<bool>() == true;
+            var continueInterruptedTurn = fork && messageId is null && active.IsPrompting;
             var input = new PendingInput(Text("text"), request["attachments"]?.Deserialize(StoreJsonContext.Default.AttachmentArray) ?? []);
-            if (!string.IsNullOrWhiteSpace(input.Text) || input.Attachments.Length > 0) _ = runtime(branch, workspaceOwner).Send(input.Text, input.Attachments);
+            var branch = await active.BranchHistory(messageId, request["sequence"]?.GetValue<int>() ?? -1, request["checkpoint"]?.GetValue<string>(), fork);
+            if (!ReferenceEquals(branch, chat)) chats.Add(branch);
+            if (string.IsNullOrWhiteSpace(input.Text) && input.Attachments.Length == 0 && continueInterruptedTurn)
+                input = new PendingInput("Continue the interrupted turn from where it stopped.", []) { Automated = true };
+            if (!string.IsNullOrWhiteSpace(input.Text) || input.Attachments.Length > 0) _ = runtime(branch, workspaceOwner).Send(input);
             Changed?.Invoke(); return Summary(branch);
         }
         if (method == "chat")
