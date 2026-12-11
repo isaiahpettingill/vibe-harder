@@ -22,12 +22,12 @@ public class TrayStartupTests
         window.Show();
         try
         {
-            if (activateBeforeStartup) view.ShowFromTray();
             var startup = (Task)start.Invoke(view, [window, true])!;
+            Assert.True(window.IsVisible); // Startup must not hide inside the native Show call.
+            if (activateBeforeStartup) view.ShowFromTray();
+            await startup;
             Assert.Equal(activateBeforeStartup, window.IsVisible);
             window.Show();
-            await startup;
-            Assert.True(window.IsVisible);
             for (var i = 0; i < 3; i++)
             {
                 window.Hide();

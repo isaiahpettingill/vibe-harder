@@ -80,7 +80,11 @@ public partial class MainView
         // the process, not each tray activation, and must never hide it later.
         if (desktopStarted) return;
         desktopStarted = true;
-        if (startInTray && !foregroundRequested) window.Hide();
+        // Opened can run inside the native Show call. Let the window finish mapping and
+        // let Avalonia process layout/render work before hiding it or starting services.
+        await Dispatcher.Yield(DispatcherPriority.Background);
+        if (closing) return;
+        if (startInTray && !foregroundRequested && window.IsVisible) window.Hide();
         StartUpdateChecks();
         var archiving = ArchiveMissingWorkspaces();
         await ConfigureRemoteServer();
