@@ -53,7 +53,12 @@ public static class HistoryActions
                 var checkpoints = new MenuItem { Header = "Restore checkpoint…" };
                 checkpoints.Click += async (_, _) => await ShowCheckpoints(anchor, call, selected); menu.Items.Add(checkpoints);
             }
-            if (message is null && menu.Items.Count > 0) menu.ShowAt(anchor);
+            if (message is null)
+            {
+                if (menu.Items.Count == 0)
+                    Error(anchor, options["reason"]?.GetValue<string>() ?? "This chat does not support forking.");
+                else menu.ShowAt(anchor);
+            }
         }
         catch (Exception error) { if (message is null) Error(anchor, error.Message); }
         return menu;

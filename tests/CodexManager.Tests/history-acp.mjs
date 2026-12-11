@@ -31,7 +31,7 @@ createInterface({ input: process.stdin }).on('line', line => {
       if (process.argv.includes('--reject-fork')) { failure(request.id, 'Fork rejected'); break; }
       const point = params._meta?.jetbrains?.air?.fork?.messageId;
       const original = sessions[params.sessionId];
-      const index = point ? original.findIndex(m => m.id === point) : original.length - 1;
+      const index = point ? original.findIndex(m => m.id === point) : original.length - (process.argv.includes('--stale-fork') ? 3 : 1);
       if (index < 0) { failure(request.id, 'Unknown fork point'); break; }
       const sessionId = randomUUID(); sessions[sessionId] = original.slice(0, process.argv.includes('--ignore-point') ? original.length : index + 1);
       if (exclusive) writeFileSync(lockPath(sessionId), String(process.pid));

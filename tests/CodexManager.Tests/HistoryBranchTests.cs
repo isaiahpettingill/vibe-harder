@@ -51,7 +51,8 @@ public class HistoryBranchTests
     public async Task CodexForkReleasesWriterBeforeLoadingInAnotherRuntime(bool running)
     {
         var (store, workspace, chat, command) = Setup("--exclusive-fork", AgentProvider.Codex); using var dispose = store;
-        await using var runtime = new ChatRuntime(chat, workspace, store, command); await runtime.LoadHistory();
+        await using var runtime = new ChatRuntime(chat, workspace, store, "unavailable-old-adapter") { ResolveCommand = () => command };
+        await runtime.LoadHistory();
         var prompt = running ? runtime.Send("Keep running", []) : Task.CompletedTask;
         async Task WaitForOutput()
         {
@@ -68,6 +69,29 @@ public class HistoryBranchTests
         Assert.Contains(chat.Messages, m => m.Text == "Continue original");
         Assert.DoesNotContain(fork.Messages, m => m.Text == "Continue original");
     }
+    [Trait("Category", "Integration")]
+    [AvaloniaTheory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task CodexForkRejectsAnEarlierTip(bool stale)
+    {
+        var (store, workspace, chat, command) = Setup(stale ? "--stale-fork" : "", AgentProvider.Codex); using var dispose = store;
+        await using var runtime = new ChatRuntime(chat, workspace, store, command);
+        await runtime.LoadHistory();
+        var original = chat.Messages.Select(message => message.Text).ToArray();
+        if (stale)
+        {
+            await Assert.ThrowsAsync<IOException>(() => runtime.BranchHistory(null, -1, null, true));
+            Assert.Single(store.Chats());
+        }
+        else
+        {
+            var fork = await runtime.BranchHistory(null, -1, null, true);
+            Assert.Equal(original, fork.Messages.Select(message => message.Text));
+        }
+        Assert.Equal(original, chat.Messages.Select(message => message.Text));
+    }
+
     [Trait("Category", "Integration")]
     [AvaloniaFact]
     public async Task FullChatForkAndFirstMessageEditUseSeparateSessions()

@@ -94,6 +94,8 @@ public sealed partial class ChatRuntime
             var point = selected?.Role == "user" ? await PreviousHistoryMessage(selected) : selected;
             var empty = selected?.Role == "user" && point is null;
             if (!empty && (!SupportsFork || point is not null && !await CanBranchAt(point, true))) throw new IOException("The adapter cannot fork at this history boundary.");
+            var expectedTip = selected is null && chat.Provider == AgentProvider.Codex
+                ? chat.Messages.LastOrDefault(message => message.Role == "assistant" && !string.IsNullOrWhiteSpace(message.Text)) : null;
             candidate = new Chat { WorkspaceId = chat.WorkspaceId, Provider = chat.Provider, Title = chat.Title + " (fork)", RetainHistory = true };
             if (!empty)
             {
@@ -132,13 +134,24 @@ public sealed partial class ChatRuntime
             foreach (var option in chat.ConfigOptions.Where(option => FullAccess(option) is not null))
                 store.Setting("sessionAccess:" + candidate.Id + ":" + option.Id, option.Current);
             store.Save(candidate);
-            await using (var branch = new ChatRuntime(candidate, workspace, store, command))
+            await using (var branch = new ChatRuntime(candidate, workspace, store, command)
+            {
+                ResolveCommand = ResolveCommand,
+                BackendMaintenance = BackendMaintenance
+            })
             {
                 if (empty) { await branch.Connect().WaitAsync(lifetime.Token); candidate.HistoryLoaded = true; }
                 else
                 {
                     await branch.LoadHistory().WaitAsync(lifetime.Token);
                     if (!candidate.HistoryLoaded || !branch.IsConnected) throw new IOException(candidate.Status);
+                    if (expectedTip is not null)
+                    {
+                        var tip = candidate.Messages.LastOrDefault(message => message.Role == "assistant" && !string.IsNullOrWhiteSpace(message.Text));
+                        if (tip is null || (expectedTip.ProviderMessageId is not { } expectedId || expectedId != tip.ProviderMessageId) &&
+                            !string.Equals(tip.Text.TrimEnd(), expectedTip.Text.TrimEnd(), StringComparison.Ordinal))
+                            throw new IOException("Codex returned a fork at a different history point. The original chat was kept unchanged.");
+                    }
                     if (point is not null)
                     {
                         var end = candidate.Messages.LastOrDefault(m => m.Role is "assistant" or "tool" or "user");
@@ -163,6 +176,11 @@ public sealed partial class ChatRuntime
             chat.PendingInput = chat.InterruptedInput = null; chat.QueuedInputs.Clear(); chat.NeedsPermission = false;
             store.Setting("interrupted:" + chat.Id, ""); store.Setting("historyIncomplete:" + chat.Id, "0");
             chat.Status = "Ready"; store.Save(chat); await store.FlushAsync(); return chat;
+        }
+        catch (Exception error) when (error is not OperationCanceledException)
+        {
+            AppDiagnostics.Record(fork ? "Fork chat" : "Change chat history", error);
+            throw;
         }
         finally
         {
