@@ -56,7 +56,7 @@ internal static class CodexUltrafast
                 export {{AdapterKey}}
                 """.ReplaceLineEndings("\n");
             command = command.Replace(" -- codex-acp", " -- node \"$vibe_codex_dir/" + Script + "\" --acp", StringComparison.Ordinal);
-            return Hosts.Agent(workspace, command, environment, setup);
+            return Hosts.Agent(workspace, command, environment, setup, isolateMemory: true);
         }
 
         var directory = Path.Combine(profile ?? Store.DataDirectory, "codex-ultrafast");
@@ -71,7 +71,7 @@ internal static class CodexUltrafast
         environment["VIBE_HARDER_CODEX_WRAPPER"] = wrapper;
         var bridge = Path.Combine(directory, Script);
         command = command.Replace(" -- codex-acp", " -- node " + (OperatingSystem.IsWindows() ? "'" + bridge.Replace("'", "''") + "'" : Hosts.Quote(bridge)) + " --acp", StringComparison.Ordinal);
-        return Hosts.Agent(workspace, command, environment);
+        return Hosts.Agent(workspace, command, environment, isolateMemory: true);
     }
 
     private static string InstallAdapter(string? profile)

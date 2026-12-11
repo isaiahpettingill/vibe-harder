@@ -104,7 +104,7 @@ public static class AgentProviders
         }
         return provider == AgentProvider.Codex && CodexUltrafast.IsManagedAdapter(command)
             ? CodexUltrafast.Start(workspace, command, environment!, fullAccess, profile)
-            : Hosts.Agent(workspace, command, environment);
+            : Hosts.Agent(workspace, command, environment, isolateMemory: true);
     }
     internal static bool RequestsFullAccess(string command, AgentProvider provider) =>
         provider == AgentProvider.Codex && Regex.IsMatch(command, $@"(?<!\S){Regex.Escape(FullAccessArgument)}(?!\S)");

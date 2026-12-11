@@ -50,8 +50,8 @@ public static class Hosts
         export PATH
 
         """.ReplaceLineEndings("\n");
-    public static string WslShellCommand(string command, string? setup = null) =>
-        MinimalPath + (string.IsNullOrEmpty(setup) ? "" : setup + "\n") + "exec " + command;
+    public static string WslShellCommand(string command, string? setup = null, bool isolateMemory = false) =>
+        MinimalPath + (string.IsNullOrEmpty(setup) ? "" : setup + "\n") + (isolateMemory ? LinuxAgentCommand(command) : "exec " + command);
     public static string WslTerminalCommand(string command)
     {
         var opener = Path.Combine(Environment.SystemDirectory, "rundll32.exe");
@@ -81,7 +81,18 @@ public static class Hosts
         }
         result.Append('\\', slashes * 2); return result.Append('"').ToString();
     }
-    public static ProcessStartInfo Agent(Workspace workspace, string command, IReadOnlyDictionary<string, string>? environment = null, string? wslSetup = null)
+    // Keep agents and their tools out of the desktop's cgroup. Scope mode keeps ACP's
+    // stdio, working directory and environment; no shell or tool needs to be modified.
+    internal static string LinuxAgentCommand(string command) => $$"""
+        { printf '%s\n' 500 > /proc/self/oom_score_adj; } 2>/dev/null || :
+        if [ -f /sys/fs/cgroup/cgroup.controllers ] && command -v systemd-run >/dev/null && command -v timeout >/dev/null &&
+          timeout 3s systemd-run --user --scope --quiet --property=MemoryMax=75% -- /bin/true </dev/null >/dev/null 2>&1; then
+          exec systemd-run --user --scope --quiet --property=MemoryMax=75% -- /bin/sh -c {{Quote("exec " + command)}}
+        fi
+        exec {{command}}
+        """.ReplaceLineEndings("\n");
+
+    public static ProcessStartInfo Agent(Workspace workspace, string command, IReadOnlyDictionary<string, string>? environment = null, string? wslSetup = null, bool isolateMemory = false)
     {
         var fullAccessCodex = environment?.TryGetValue("CODEX_PATH", out var codexPath) == true && codexPath == FullAccessCodexPath;
         var launchEnvironment = environment is null ? null : new Dictionary<string, string>(environment);
@@ -106,7 +117,7 @@ public static class Hosts
                 setup = "printf '%s\\n' '#!/bin/sh' 'exec codex --disable guardian_approval --dangerously-bypass-approvals-and-sandbox \"$@\"' > " + WslFullAccessCodexPath + " && chmod +x " + WslFullAccessCodexPath;
             }
             if (launchEnvironment is not null) command = "env " + string.Join(" ", launchEnvironment.Select(pair => Quote(pair.Key + "=" + pair.Value))) + " " + command;
-            info = Info("wsl.exe", "--distribution", workspace.Distro!, "--cd", workspace.Path, "--exec", "bash", "-lc", WslShellCommand(command, setup));
+            info = Info("wsl.exe", "--distribution", workspace.Distro!, "--cd", workspace.Path, "--exec", "bash", "-lc", WslShellCommand(command, setup, isolateMemory));
         }
         else if (OperatingSystem.IsWindows())
         {
@@ -118,7 +129,8 @@ public static class Hosts
         }
         else
         {
-            info = Info("/bin/sh", "-lc", LocalShellCommand("exec " + command)); info.WorkingDirectory = workspace.Path;
+            var shell = isolateMemory && OperatingSystem.IsLinux() ? LinuxAgentCommand(command) : "exec " + command;
+            info = Info("/bin/sh", "-lc", LocalShellCommand(shell)); info.WorkingDirectory = workspace.Path;
         }
         if (!workspace.IsWsl && launchEnvironment is not null) foreach (var pair in launchEnvironment) info.Environment[pair.Key] = pair.Value;
         return info;

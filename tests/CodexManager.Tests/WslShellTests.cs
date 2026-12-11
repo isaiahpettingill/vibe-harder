@@ -96,6 +96,31 @@ public class WslShellTests
     }
 
     [Trait("Category", "Integration")]
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task AgentMemoryIsolationPreservesLaunchAndExit(bool isolateMemory)
+    {
+        if (OperatingSystem.IsMacOS()) Assert.Skip("This launcher targets WSL/Linux.");
+        var distro = OperatingSystem.IsWindows() ? (await Hosts.Distros()).FirstOrDefault() : null;
+        if (OperatingSystem.IsWindows() && distro is null) Assert.Skip("No WSL distro is installed.");
+        var command = "/bin/sh -c " + Hosts.Quote("read -r input; printf '%s\\n' \"$input\"; cat /proc/self/oom_score_adj; exit 37");
+        var workspace = new Workspace("oom-test", "Test", "/tmp", distro);
+        using var process = Process.Start(Hosts.Agent(workspace, command, isolateMemory: isolateMemory))!;
+        await process.StandardInput.WriteAsync("ACP frame\n");
+        process.StandardInput.Close();
+        var token = TestContext.Current.CancellationToken;
+        var output = process.StandardOutput.ReadToEndAsync(token);
+        var errors = process.StandardError.ReadToEndAsync(token);
+        await process.WaitForExitAsync(token).WaitAsync(TimeSpan.FromSeconds(15), token);
+        Assert.Equal(37, process.ExitCode);
+        Assert.Empty(await errors);
+        var lines = (await output).Split('\n', StringSplitOptions.RemoveEmptyEntries);
+        Assert.Equal("ACP frame", lines[0]);
+        if (isolateMemory) Assert.True(int.Parse(lines[1]) >= 500);
+    }
+
+    [Trait("Category", "Integration")]
     [Fact]
     public async Task InstalledPiCanStartThroughTheWslBridge()
     {
