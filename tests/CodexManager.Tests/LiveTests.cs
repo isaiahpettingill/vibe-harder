@@ -11,6 +11,47 @@ namespace CodexManager.Tests;
 public class LiveTests
 {
     [Trait("Category", "Integration")]
+    [AvaloniaTheory]
+    [InlineData(null)]
+    [InlineData("Ubuntu-24.04")]
+    public async Task LiveCodexForkKeepsTheLatestTurnAndResumesIndependently(string? distro)
+    {
+        if (Environment.GetEnvironmentVariable("CODEX_MANAGER_TEST_LIVE") != "1") return;
+        var token = TestContext.Current.CancellationToken;
+        var directory = Directory.CreateTempSubdirectory("vibe-live-fork-").FullName;
+        var workspace = new Workspace("live-fork", "Live fork", distro is null ? directory : "/tmp", distro);
+        using var store = new Store(directory);
+        store.Setting(AgentProviders.FullAccessKey, "0");
+        store.Save(workspace);
+        var original = new Chat { WorkspaceId = workspace.Id, Provider = AgentProvider.Codex };
+        store.Save(original);
+        string Command() => AgentProviders.LaunchCommand(store, workspace, AgentProvider.Codex);
+        Chat? fork = null;
+        try
+        {
+            await using var runtime = new ChatRuntime(original, workspace, store, Command()) { ResolveCommand = Command };
+            await runtime.Send("Reply exactly FIRST-MARIGOLD. Do not use tools.", []).WaitAsync(TimeSpan.FromSeconds(100), token);
+            Assert.Contains(original.Messages, m => m.Role == "assistant" && m.Text.Contains("FIRST-MARIGOLD"));
+            await runtime.Send("Reply exactly SECOND-COBALT. Do not use tools.", []).WaitAsync(TimeSpan.FromSeconds(100), token);
+            Assert.Contains(original.Messages, m => m.Role == "assistant" && m.Text.Contains("SECOND-COBALT"));
+            fork = await runtime.BranchHistory(null, -1, null, true).WaitAsync(TimeSpan.FromSeconds(110), token);
+            Assert.NotEqual(original.SessionId, fork.SessionId);
+            Assert.Contains(fork.Messages, m => m.Role == "assistant" && m.Text.Contains("FIRST-MARIGOLD"));
+            Assert.Contains("SECOND-COBALT", fork.Messages.Last(m => m.Role == "assistant").Text);
+            await using var forkRuntime = new ChatRuntime(fork, workspace, store, Command()) { ResolveCommand = Command };
+            var before = fork.Messages.Last().Sequence;
+            await forkRuntime.Send("Repeat your most recent answer exactly. Do not use tools.", []).WaitAsync(TimeSpan.FromSeconds(100), token);
+            Assert.Contains(fork.Messages, m => m.Sequence > before && m.Role == "assistant" && m.Text.Contains("SECOND-COBALT"));
+            Assert.DoesNotContain(original.Messages, m => m.Text.StartsWith("Repeat your most recent answer", StringComparison.Ordinal));
+        }
+        finally
+        {
+            foreach (var id in new[] { fork?.SessionId, original.SessionId }.OfType<string>().Distinct())
+                await ChatHistory.DeleteFromCodex(workspace, id);
+        }
+    }
+
+    [Trait("Category", "Integration")]
     [AvaloniaFact]
     public async Task LiveWindowsAndWslSendThroughAppAndResume()
     {
