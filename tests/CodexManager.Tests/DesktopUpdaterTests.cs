@@ -19,6 +19,17 @@ public class DesktopUpdaterTests
         Assert.Empty(DesktopUpdater.ConsumeResumeChats(store, true));
         Assert.Equal("0", store.Setting("autoResume"));
     }
+    [Trait("Category", "CI")]
+    [Theory]
+    [InlineData("1.2.2", true)]
+    [InlineData("1.2.3", false)]
+    [InlineData("1.2.4", false)]
+    public void AReleaseMustBeNewerThanTheDownloadedUpdate(string staged, bool expected)
+    {
+        var update = DesktopUpdater.SelectRelease(Release(), new Version(1, 2, 1), "win-x64", "aot", Version.Parse(staged));
+        Assert.Equal(expected, update is not null);
+    }
+
     private static JsonObject Release(string runtime = "win-x64", string mode = "aot")
     {
         var suffix = runtime.StartsWith("win") ? "-Setup.exe" : runtime.StartsWith("linux") ? ".tar.gz" : ".zip";

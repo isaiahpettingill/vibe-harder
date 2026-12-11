@@ -9,7 +9,7 @@ public partial class MainView
 {
     private Button? updateButton;
     private DesktopRelease? availableUpdate;
-    private string? downloadedUpdate;
+    private (Version Version, string Path)? downloadedUpdate;
     private bool updateBusy;
     private bool restartingForUpdate;
     private StackPanel? backendUpdatePanel;
@@ -22,31 +22,52 @@ public partial class MainView
         var installation = DesktopUpdater.Installation();
         updateButton = new Button { Name = "DesktopUpdateButton", Content = "Check for updates", FontSize = 11, Padding = new Thickness(8, 0), MinHeight = 20, IsEnabled = installation is not null };
         ToolTip.SetTip(updateButton, installation is null ? "Updates are available in installed release builds." : "Check for a newer release.");
-        Grid.SetColumn(updateButton, 2);
-        ((Grid)StatusBar.Child!).Children.Add(updateButton);
+        var checkAgain = new Button { Name = "DesktopUpdateCheckAgain", Content = "Check for updates", FontSize = 11,
+            Padding = new Thickness(8, 0), MinHeight = 20, IsVisible = false };
+        var updateActions = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6, Children = { checkAgain, updateButton } };
+        Grid.SetColumn(updateActions, 2);
+        ((Grid)StatusBar.Child!).Children.Add(updateActions);
         // Backend updates sit left of the app update and are checked separately, so a slow
         // environment never holds up the app's own update.
         backendCheckSpinner = new LoadingSpinner { IsVisible = false, VerticalAlignment = VerticalAlignment.Center };
         backendUpdatePanel = new StackPanel { Name = "BackendUpdates", Orientation = Orientation.Horizontal, Spacing = 6, Margin = new Thickness(0, 0, 6, 0), VerticalAlignment = VerticalAlignment.Center, Children = { backendCheckSpinner } };
         Grid.SetColumn(backendUpdatePanel, 1);
         ((Grid)StatusBar.Child!).Children.Add(backendUpdatePanel);
+        bool CanDownload() => availableUpdate is { } release && (downloadedUpdate is null || release.Version > downloadedUpdate.Value.Version);
+        void RefreshButtons()
+        {
+            checkAgain.IsVisible = downloadedUpdate is not null;
+            checkAgain.Content = "Check for updates";
+            updateButton.Content = CanDownload() ? $"Download update {availableUpdate!.Version}"
+                : downloadedUpdate is not null ? "Restart to update" : "Check for updates";
+            ToolTip.SetTip(updateButton, CanDownload() ? "Download the newer release and restart when you are ready."
+                : downloadedUpdate is { } staged ? $"Install {staged.Version}, reopen your chats, and resume active requests." : "Check for a newer release.");
+        }
+        void SetBusy(bool value)
+        {
+            updateBusy = value;
+            updateButton.IsEnabled = checkAgain.IsEnabled = !value && !closing && installation is not null;
+        }
+        checkAgain.Click += async (_, _) => await CheckForUpdates(true);
         updateButton.Click += async (_, _) =>
         {
             if (updateBusy || closing) return;
-            if (availableUpdate is null) { await CheckForUpdates(true); return; }
-            updateBusy = true; updateButton.IsEnabled = false;
+            if (availableUpdate is null && downloadedUpdate is null) { await CheckForUpdates(true); return; }
+            var downloading = CanDownload();
+            SetBusy(true);
             try
             {
-                if (downloadedUpdate is null)
+                if (downloading)
                 {
+                    var release = availableUpdate!;
                     updateButton.Content = "Downloading update…";
-                    downloadedUpdate = await DesktopUpdater.Download(availableUpdate, discoveryLifetime.Token);
-                    updateButton.Content = "Restart to update";
-                    ToolTip.SetTip(updateButton, "Install the update, reopen your chats, and resume active requests.");
+                    var path = await DesktopUpdater.Download(release, discoveryLifetime.Token);
+                    downloadedUpdate = (release.Version, path);
+                    RefreshButtons();
                 }
-                else
+                else if (downloadedUpdate is { } staged)
                 {
-                    await Task.Run(() => DesktopUpdater.InstallAfterExit(downloadedUpdate));
+                    await Task.Run(() => DesktopUpdater.InstallAfterExit(staged.Path));
                     restartingForUpdate = true;
                     RequestExit();
                 }
@@ -54,36 +75,36 @@ public partial class MainView
             catch (OperationCanceledException) { if (!closing) updateButton.Content = "Download timed out — retry"; }
             catch (Exception error)
             {
-                updateButton.Content = downloadedUpdate is null ? "Update download failed — retry" : "Update could not start — retry";
+                updateButton.Content = downloading ? "Update download failed — retry" : "Update could not start — retry";
                 ToolTip.SetTip(updateButton, error.Message);
             }
-            finally { updateBusy = false; updateButton.IsEnabled = true; }
+            finally { SetBusy(false); }
         };
         if (installation is not null) _ = PollUpdates();
 
         async Task CheckForUpdates(bool manual)
         {
-            if (installation is null || updateBusy || closing || downloadedUpdate is not null) return;
-            updateBusy = true; updateButton.IsEnabled = false;
-            if (manual) updateButton.Content = "Checking for updates…";
+            if (installation is null || updateBusy || closing) return;
+            SetBusy(true);
+            if (manual) (checkAgain.IsVisible ? checkAgain : updateButton).Content = "Checking for updates…";
             try
             {
-                var release = await DesktopUpdater.Check(installation, discoveryLifetime.Token);
+                var release = await DesktopUpdater.Check(installation, discoveryLifetime.Token, downloadedUpdate?.Version);
                 if (closing) return;
                 availableUpdate = release;
-                updateButton.Content = release is null ? "Check for updates" : $"Download update {release.Version}";
-                ToolTip.SetTip(updateButton, release is null ? "You’re up to date. Click to check again." : "A new release is available. Download now and restart when you are ready.");
-                if (manual) StatusText.Text = release is null ? "The app is up to date." : $"Update {release.Version} is available.";
+                RefreshButtons();
+                if (manual) StatusText.Text = CanDownload() ? $"Update {release!.Version} is available."
+                    : downloadedUpdate is { } staged ? $"Update {staged.Version} is ready to install." : "The app is up to date.";
             }
             catch (Exception error)
             {
                 if (closing) return;
-                updateButton.Content = availableUpdate is null ? "Check for updates" : $"Download update {availableUpdate.Version}";
-                ToolTip.SetTip(updateButton, "Update check failed: " + error.Message);
+                RefreshButtons();
+                ToolTip.SetTip(checkAgain.IsVisible ? checkAgain : updateButton, "Update check failed: " + error.Message);
                 if (manual) StatusText.Text = "Could not check for updates. Click to retry.";
                 System.Diagnostics.Trace.WriteLine("Update check: " + error.Message);
             }
-            finally { updateBusy = false; updateButton.IsEnabled = true; }
+            finally { SetBusy(false); }
             if (!closing) _ = CheckBackendUpdates();
         }
 

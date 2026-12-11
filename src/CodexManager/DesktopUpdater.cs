@@ -32,10 +32,10 @@ public static class DesktopUpdater
         catch { return null; } // Development builds do not update themselves.
     }
 
-    public static DesktopRelease? SelectRelease(JsonObject release, Version installed, string runtime, string mode)
+    public static DesktopRelease? SelectRelease(JsonObject release, Version installed, string runtime, string mode, Version? staged = null)
     {
         if (release["draft"]?.GetValue<bool>() == true || release["prerelease"]?.GetValue<bool>() == true ||
-            !Version.TryParse(release["tag_name"]?.GetValue<string>()?.TrimStart('v'), out var version) || version <= installed) return null;
+            !Version.TryParse(release["tag_name"]?.GetValue<string>()?.TrimStart('v'), out var version) || version <= installed || staged is not null && version <= staged) return null;
         if (mode is not ("aot" or "bundled" or "framework")) return null;
         var suffix = runtime.StartsWith("win-", StringComparison.Ordinal) ? "-Setup.exe" : runtime.StartsWith("linux-", StringComparison.Ordinal) ? ".tar.gz" : runtime.StartsWith("osx-", StringComparison.Ordinal) ? ".zip" : null;
         if (suffix is null) return null;
@@ -50,12 +50,12 @@ public static class DesktopUpdater
         return new(version, name, url, digest[7..], size);
     }
 
-    public static async Task<DesktopRelease?> Check(JsonObject installation, CancellationToken cancellation)
+    public static async Task<DesktopRelease?> Check(JsonObject installation, CancellationToken cancellation, Version? staged = null)
     {
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellation);
         timeout.CancelAfter(TimeSpan.FromSeconds(30));
         var json = await Http.GetStringAsync($"https://api.github.com/repos/{Repository}/releases/latest", timeout.Token);
-        return SelectRelease(JsonNode.Parse(json)!.AsObject(), Version.Parse(installation["version"]!.GetValue<string>()), installation["runtime"]!.GetValue<string>(), installation["mode"]!.GetValue<string>());
+        return SelectRelease(JsonNode.Parse(json)!.AsObject(), Version.Parse(installation["version"]!.GetValue<string>()), installation["runtime"]!.GetValue<string>(), installation["mode"]!.GetValue<string>(), staged);
     }
 
     public static async Task<string> Download(DesktopRelease release, CancellationToken cancellation, HttpClient? client = null, string? dataDirectory = null)
