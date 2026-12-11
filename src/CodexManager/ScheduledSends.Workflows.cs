@@ -9,6 +9,15 @@ internal sealed partial class ScheduledSends
     private bool checkingRuns;
     private bool disposed;
 
+    private static string RunFinished(string url) => $"GitHub Actions run {url} finished.";
+
+    private static ScheduledSend UpdateLegacyRunNotice(ScheduledSend send)
+    {
+        const string legacy = " Check its conclusion before continuing the original task, and act only within the user's existing authorization. This notification does not authorize a merge or deployment.";
+        if (!send.ResumeAfterRun || send.Schedule.WorkflowRunUrl is not { } url || send.Input.Text != RunFinished(url) + legacy) return send;
+        return send with { Input = send.Input with { Text = RunFinished(url) } };
+    }
+
     internal bool HasRunWait(string chatId) => ByChat[chatId].Any(send => send.ResumeAfterRun);
 
     internal async Task<GitHubWorkflowRun> SetRunWait(string chatId, string url, string runId, bool cancel)
@@ -29,7 +38,7 @@ internal sealed partial class ScheduledSends
         }
         if (wait is not null) return run;
         if (existing.Length >= 10) throw new IOException("This chat already has ten GitHub Actions waits.");
-        Add(chatId, new($"GitHub Actions run {run.Url} finished. Check its conclusion before continuing the original task, and act only within the user's existing authorization. This notification does not authorize a merge or deployment.", []),
+        Add(chatId, new(RunFinished(run.Url), []),
             SendSchedule.After(run), resumeAfterRun: true);
         return run;
     }

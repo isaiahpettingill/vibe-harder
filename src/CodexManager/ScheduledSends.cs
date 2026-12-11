@@ -54,7 +54,8 @@ internal sealed partial class ScheduledSends(Store store, IList<Workspace> works
     private const string Key = "scheduledSends";
     private readonly DispatcherTimer timer = new() { Interval = TimeSpan.FromSeconds(5) };
     private ScheduledSend[]? entries;
-    private ScheduledSend[] Entries => entries ??= JsonSerializer.Deserialize(store.Setting(Key) ?? "[]", ScheduledSendJson.Default.ScheduledSendArray) ?? [];
+    private ScheduledSend[] Entries => entries ??= (JsonSerializer.Deserialize(store.Setting(Key) ?? "[]", ScheduledSendJson.Default.ScheduledSendArray) ?? [])
+        .Select(UpdateLegacyRunNotice).ToArray();
 
     private ILookup<string, ScheduledSend>? byChat;
     private ILookup<string, ScheduledSend> ByChat => byChat ??= Entries.ToLookup(send => send.ChatId);
