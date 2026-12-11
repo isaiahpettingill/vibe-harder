@@ -19,7 +19,7 @@ public partial class MainView
     private void StartUpdateChecks()
     {
         if (remoteOnly || OperatingSystem.IsAndroid() || OperatingSystem.IsBrowser() || updateButton is not null) return;
-        var installation = DesktopUpdater.Installation();
+        var installation = IsDesktopHost ? DesktopUpdater.Installation() : null;
         updateButton = new Button { Name = "DesktopUpdateButton", Content = "Check for updates", FontSize = 11, Padding = new Thickness(8, 0), MinHeight = 20, IsEnabled = installation is not null };
         ToolTip.SetTip(updateButton, installation is null ? "Updates are available in installed release builds." : "Check for a newer release.");
         var checkAgain = new Button { Name = "DesktopUpdateCheckAgain", Content = "Check for updates", FontSize = 11,

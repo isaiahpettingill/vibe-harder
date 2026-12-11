@@ -74,6 +74,10 @@ public partial class MainView
             Environment.GetCommandLineArgs().Contains("--startup") && store.Setting("runInTray") != "0" && TrayAvailable);
     }
 
+    // Only the real desktop host owns background services. Headless views exercise
+    // window startup without opening a LAN listener or checking for desktop updates.
+    private static bool IsDesktopHost => Application.Current?.ApplicationLifetime is Avalonia.Controls.ApplicationLifetimes.IClassicDesktopStyleApplicationLifetime;
+
     private async Task StartDesktop(Window window, bool startInTray)
     {
         // Opened fires again when a hidden window is shown. Startup belongs to
@@ -92,8 +96,7 @@ public partial class MainView
         // Settle which workspaces still exist before updating or resuming their agents.
         await archiving;
         if (closing) return;
-        if (Application.Current?.ApplicationLifetime is Avalonia.Controls.ApplicationLifetimes.IClassicDesktopStyleApplicationLifetime)
-            backendUpdates = BackendMaintenance.Run(discoveryLifetime.Token);
+        if (IsDesktopHost) backendUpdates = BackendMaintenance.Run(discoveryLifetime.Token);
         await OfferInterruptedChats();
     }
 
@@ -212,7 +215,7 @@ public partial class MainView
         DisposePresentationSleep(); store.Dispose();
     }
 
-    private async Task ShowPairingCode(string device, string code, CancellationToken token, Action cancel)
+    internal async Task ShowPairingCode(string device, string code, CancellationToken token, Action cancel)
     {
         if (!RemoteTrust.PairingEnabled(RemoteServer.DirectoryPath)) throw new IOException("On the host, open Settings → Connections and click Pair a new device first.");
         await Dispatcher.UIThread.InvokeAsync(() =>

@@ -64,7 +64,7 @@ public partial class MainView : UserControl
     private async Task ConfigureRemoteServer()
     {
         if (remoteServer is not null) { await remoteServer.DisposeAsync(); remoteServer = null; }
-        if (!remoteOnly && store.Setting("remoteEnabled") != "0")
+        if (IsDesktopHost && !remoteOnly && store.Setting("remoteEnabled") != "0")
         {
             try
             {

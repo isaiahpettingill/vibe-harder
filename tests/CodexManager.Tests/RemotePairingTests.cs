@@ -225,12 +225,15 @@ public class RemotePairingTests
     public async Task DesktopPopupPairsByHostnameAndSavedCredentialReconnects()
     {
         var directory = DirectoryPath(); Environment.SetEnvironmentVariable("CODEX_MANAGER_DATA", directory);
-        var store = new Store(directory); var port = Port(); store.Setting("remotePort", port.ToString()); store.Setting("runInTray", "0");
+        var store = new Store(directory); var port = Port(); store.Setting("runInTray", "0");
         var window = new MainWindow(store); window.Show();
+        var remoteDirectory = Path.Combine(directory, "remote");
+        using var service = new SessionService(store, [], [], (_, _) => throw new InvalidOperationException("No chat was opened."));
+        await using var server = new RemoteServer(remoteDirectory, "127.0.0.1", port, service.Handle, window.View.ShowPairingCode);
         try
         {
-            await Wait(() => File.Exists(Path.Combine(directory, "remote", "host_fingerprint")));
-            RemoteTrust.OpenPairing(Path.Combine(directory, "remote"));
+            await Wait(() => server.Fingerprint is not null);
+            RemoteTrust.OpenPairing(remoteDirectory);
             using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(20));
             using var pairing = await RemotePairingSession.Start("localhost:" + port, "Test phone", timeout.Token);
             var popup = Assert.Single(window.OwnedWindows);

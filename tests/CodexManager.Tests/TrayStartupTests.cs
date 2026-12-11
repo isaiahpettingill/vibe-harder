@@ -14,6 +14,9 @@ public class TrayStartupTests
     {
         var directory = Path.Combine(Path.GetTempPath(), "tray-startup-" + Guid.NewGuid().ToString("N"));
         using var store = new Store(directory);
+        // If a regression starts the host, confine that attempt to loopback.
+        store.Setting("remoteListenAddress", "127.0.0.1");
+        store.Setting("remotePort", "0");
         var view = new MainView(store, [], []);
         var window = new Window { Content = view };
         // Invoke the same startup path with a simulated --startup launch,
@@ -26,6 +29,7 @@ public class TrayStartupTests
             Assert.True(window.IsVisible); // Startup must not hide inside the native Show call.
             if (activateBeforeStartup) view.ShowFromTray();
             await startup;
+            Assert.Null(typeof(MainView).GetField("remoteServer", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(view));
             Assert.Equal(activateBeforeStartup, window.IsVisible);
             window.Show();
             for (var i = 0; i < 3; i++)

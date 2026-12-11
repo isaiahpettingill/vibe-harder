@@ -12,6 +12,7 @@ public partial class MainView
     private readonly SemaphoreSlim webConfiguration = new(1, 1);
     private async Task ConfigureWebServer()
     {
+        if (!IsDesktopHost) return;
         try { await webConfiguration.WaitAsync(discoveryLifetime.Token); }
         catch (OperationCanceledException) { return; }
         try
