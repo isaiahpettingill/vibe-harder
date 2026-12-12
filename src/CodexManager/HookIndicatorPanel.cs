@@ -24,10 +24,6 @@ internal sealed class HookIndicatorPanel : Expander
         Header = AppIcons.Label("schedule", $"Waiting for hooks ({hooks.Length})");
         rows.Children.Clear();
         foreach (var hook in hooks)
-            rows.Children.Add(new StackPanel { Spacing = 2, Children =
-            {
-                new TextBlock { Text = $"Trigger: {hook}", TextWrapping = TextWrapping.Wrap, FontWeight = FontWeight.SemiBold },
-                new SelectableTextBlock { Text = HookWaits.Prompt(hook), TextWrapping = TextWrapping.Wrap }
-            } });
+            rows.Children.Add(new SelectableTextBlock { Text = $"Trigger: {hook}", TextWrapping = TextWrapping.Wrap, FontWeight = FontWeight.SemiBold });
     }
 }
