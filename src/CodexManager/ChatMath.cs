@@ -1,0 +1,143 @@
+using Avalonia;
+using Avalonia.Controls;
+using Avalonia.Media;
+using ColorTextBlock.Avalonia;
+using CSharpMath.Atom;
+using CSharpMath.Avalonia;
+using Markdig.Extensions.Mathematics;
+using Markdig.Helpers;
+using Markdig.Parsers;
+using Markdig.Syntax;
+
+namespace CodexManager;
+
+internal static class ChatMath
+{
+    private const int MaxFormulaLength = 4096;
+
+    internal static bool IsDisplay(MathInline inline) => inline.Delimiter is '[' || inline.DelimiterCount == 2;
+
+    internal static CInline Render(string latex, string source, bool display)
+    {
+        // Bound the work and nesting passed to the typesetter for arbitrary chat text.
+        if (string.IsNullOrWhiteSpace(latex) || latex.Length > MaxFormulaLength || latex.Count(c => c is '\\' or '{' or '^' or '_') > 128)
+            return new CRun { Text = source };
+        var painter = new MathPainter { LineStyle = display ? LineStyle.Display : LineStyle.Text, LaTeX = latex };
+        return painter.ErrorMessage is null
+            ? new FormulaInline(new FormulaView(painter, latex), source)
+            : new CRun { Text = source };
+    }
+
+    private sealed class FormulaInline(FormulaView view, string source) : CInlineUIContainer(view)
+    {
+        public override string AsString() => source;
+    }
+
+    private sealed class FormulaView : Control
+    {
+        private static readonly StyledProperty<double> FormulaFontSizeProperty = AvaloniaProperty.Register<FormulaView, double>("FormulaFontSize", 14);
+        private static readonly StyledProperty<IBrush?> FormulaForegroundProperty = AvaloniaProperty.Register<FormulaView, IBrush?>("FormulaForeground");
+        private readonly MathPainter painter;
+        private Size naturalSize;
+
+        static FormulaView()
+        {
+            AffectsMeasure<FormulaView>(FormulaFontSizeProperty);
+            AffectsRender<FormulaView>(FormulaForegroundProperty);
+        }
+
+        internal FormulaView(MathPainter painter, string latex)
+        {
+            this.painter = painter;
+            IsHitTestVisible = false;
+            Avalonia.Automation.AutomationProperties.SetName(this, latex);
+            this.Bind(FormulaFontSizeProperty, this.GetResourceObservable("ChatFontSize"));
+            this.Bind(FormulaForegroundProperty, this.GetResourceObservable("AppText"));
+        }
+
+        protected override Size MeasureOverride(Size availableSize)
+        {
+            painter.FontSize = (float)GetValue(FormulaFontSizeProperty);
+            var measured = painter.Measure(float.PositiveInfinity);
+            naturalSize = new Size(Math.Ceiling(measured.Width), Math.Ceiling(measured.Height));
+            var scale = ScaleFor(availableSize.Width);
+            return new Size(naturalSize.Width * scale, naturalSize.Height * scale);
+        }
+
+        private double ScaleFor(double width) => naturalSize.Width > width ? width / naturalSize.Width : 1;
+
+        public override void Render(DrawingContext context)
+        {
+            var scale = ScaleFor(Bounds.Width);
+            if (scale <= 0) return;
+            painter.TextColor = (GetValue(FormulaForegroundProperty) as ISolidColorBrush)?.Color ?? Colors.Black;
+            using var transform = context.PushTransform(Matrix.CreateScale(scale, scale));
+            painter.Draw(new AvaloniaCanvas(context, naturalSize), CSharpMath.Rendering.FrontEnd.TextAlignment.TopLeft);
+        }
+    }
+
+    // Let Markdig decide where Markdown can contain math, so code spans/fences and
+    // escaped delimiters never get rewritten by a text preprocessor.
+    internal sealed class BackslashInlineParser : InlineParser
+    {
+        public BackslashInlineParser() => OpeningCharacters = ['\\'];
+
+        public override bool Match(InlineProcessor processor, ref StringSlice slice)
+        {
+            var opener = slice.PeekChar();
+            if (opener is not ('(' or '[')) return false;
+            var closer = opener == '(' ? ')' : ']';
+            var start = slice.Start;
+            var end = Math.Min(slice.End, start + MaxFormulaLength + 3);
+            for (var i = start + 2; i < end; i++)
+            {
+                var c = slice.Text[i];
+                if (opener == '(' && c is ('\n' or '\r')) return false;
+                if (c != '\\') continue;
+                if (slice.Text[i + 1] != closer) { i++; continue; }
+                var content = new StringSlice(slice.Text, start + 2, i - 1);
+                if (content.IsEmptyOrWhitespace()) return false;
+                var sourceStart = processor.GetSourcePosition(start, out var line, out var column);
+                processor.Inline = new MathInline
+                {
+                    Span = new SourceSpan(sourceStart, processor.GetSourcePosition(i + 1)),
+                    Line = line, Column = column, Delimiter = opener, DelimiterCount = 1, Content = content
+                };
+                slice.Start = i + 2;
+                return true;
+            }
+            return false;
+        }
+    }
+
+    internal sealed class BackslashBlockParser : BlockParser
+    {
+        public BackslashBlockParser() => OpeningCharacters = ['\\'];
+
+        public override BlockState TryOpen(BlockProcessor processor)
+        {
+            if (processor.IsCodeIndent || !IsFence(processor.Line, '[')) return BlockState.None;
+            processor.NewBlocks.Push(new MathBlock(this) { FencedChar = '[', Column = processor.Column, Span = new SourceSpan(processor.Start, processor.Line.End) });
+            return BlockState.ContinueDiscard;
+        }
+
+        public override BlockState TryContinue(BlockProcessor processor, Block block)
+        {
+            if (!processor.IsCodeIndent && IsFence(processor.Line, ']'))
+            {
+                ((MathBlock)block).ClosingFencedCharCount = 1;
+                block.UpdateSpanEnd(processor.Line.End);
+                return BlockState.BreakDiscard;
+            }
+            processor.GoToColumn(processor.ColumnBeforeIndent);
+            return BlockState.Continue;
+        }
+
+        private static bool IsFence(StringSlice line, char bracket)
+        {
+            if (line.CurrentChar != '\\' || line.PeekChar() != bracket) return false;
+            line.Start += 2;
+            return line.IsEmptyOrWhitespace();
+        }
+    }
+}

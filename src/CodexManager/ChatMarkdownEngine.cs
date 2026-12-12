@@ -12,6 +12,7 @@ using ColorDocument.Avalonia.DocumentElements;
 using ColorTextBlock.Avalonia;
 using Markdig;
 using Markdig.Extensions.EmphasisExtras;
+using Markdig.Extensions.Mathematics;
 using Markdig.Extensions.Tables;
 using Markdig.Extensions.TaskLists;
 using Markdig.Syntax;
@@ -30,9 +31,15 @@ namespace CodexManager;
 // UI thread for minutes on long non-table lines (including restored messages).
 public sealed class ChatMarkdownEngine : IMarkdownEngine2
 {
-    private static readonly MarkdownPipeline Pipeline = new MarkdownPipelineBuilder()
-        .UsePipeTables().UseEmphasisExtras(EmphasisExtraOptions.Strikethrough)
-        .UseTaskLists().UseAutoLinks().DisableHtml().Build();
+    private static readonly MarkdownPipeline Pipeline = CreatePipeline();
+    private static MarkdownPipeline CreatePipeline()
+    {
+        var builder = new MarkdownPipelineBuilder().UsePipeTables().UseEmphasisExtras(EmphasisExtraOptions.Strikethrough)
+            .UseTaskLists().UseAutoLinks().UseMathematics().DisableHtml();
+        builder.InlineParsers.Insert(0, new ChatMath.BackslashInlineParser());
+        builder.BlockParsers.Insert(0, new ChatMath.BackslashBlockParser());
+        return builder.Build();
+    }
     private static readonly SyntaxHighlightProvider Highlighting = new([]);
     public string AssetPathRoot { get; set; } = "";
     public ICommand? HyperlinkCommand { get; set; }
@@ -65,6 +72,9 @@ public sealed class ChatMarkdownEngine : IMarkdownEngine2
                 case HeadingBlock heading:
                     yield return new HeaderElement(Inlines(heading.Inline), heading.Level);
                     break;
+                case ParagraphBlock { Inline.FirstChild: MathInline math } when math.NextSibling is null && ChatMath.IsDisplay(math):
+                    yield return new CTextBlockElement([RenderMath(math)], "Paragraph", TextAlignment.Center);
+                    break;
                 case ParagraphBlock paragraph:
                     // Linked images render below their paragraph; a paragraph of only images is replaced.
                     var images = new List<(string Url, string Alt)>();
@@ -72,6 +82,15 @@ public sealed class ChatMarkdownEngine : IMarkdownEngine2
                     if (images.Count == 0 || paragraph.Inline?.Any(i => i is not LineBreakInline && !(i is LinkInline { IsImage: true }) && !(i is LiteralInline l && l.Content.IsEmptyOrWhitespace())) == true)
                         yield return new CTextBlockElement(inlines, "Paragraph");
                     foreach (var (url, alt) in images) yield return new ImageElement(url, alt);
+                    break;
+                case MathBlock math:
+                    var latex = math.Lines.ToString();
+                    var opening = math.FencedChar == '[' ? @"\[" : "$$";
+                    var closing = math.FencedChar == '[' ? @"\]" : "$$";
+                    var source = opening + "\n" + latex;
+                    if (math.ClosingFencedCharCount > 0)
+                        yield return new CTextBlockElement([ChatMath.Render(latex, source + "\n" + closing, display: true)], "Paragraph", TextAlignment.Center);
+                    else yield return new CTextBlockElement([new CRun { Text = source }], "Paragraph");
                     break;
                 case CodeBlock code:
                     var language = (code as FencedCodeBlock)?.Info ?? "";
@@ -140,6 +159,9 @@ public sealed class ChatMarkdownEngine : IMarkdownEngine2
                     if (insideLink || !LinkAgentRules) result.Add(new CRun { Text = text });
                     else AddRuleCitations(result, text);
                     break;
+                case MathInline math:
+                    result.Add(RenderMath(math));
+                    break;
                 case CodeInline code:
                     var formatted = new CCode([new CRun { Text = code.Content }]);
                     var rule = insideLink || !LinkAgentRules ? null : AgentRuleLinks.Parse(AgentRuleLinks.Prefix + code.Content);
@@ -189,6 +211,19 @@ public sealed class ChatMarkdownEngine : IMarkdownEngine2
         }
         return result.ToArray();
     }
+    private static CInline RenderMath(MathInline math)
+    {
+        var latex = math.Content.ToString();
+        var source = math.Delimiter switch
+        {
+            '(' => @"\(" + latex + @"\)",
+            '[' => @"\[" + latex + @"\]",
+            _ when math.DelimiterCount == 2 => "$$" + latex + "$$",
+            _ => "$" + latex + "$"
+        };
+        return ChatMath.Render(latex, source, ChatMath.IsDisplay(math));
+    }
+
     private void AddRuleCitations(List<CInline> inlines, string text)
     {
         var start = 0;

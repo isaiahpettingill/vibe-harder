@@ -92,6 +92,45 @@ public class ChatMarkdownEngineTests
         Assert.Equal(source, Assert.IsType<CTextBlock>(Assert.Single(document.Children).Control).Text);
     }
 
+    [Trait("Category", "CI")]
+    [AvaloniaTheory]
+    [InlineData(@"Mass: \(E = mc^2\).", "E = mc^2", false)]
+    [InlineData("Mass: $ E = mc^2 $.", "E = mc^2", false)]
+    [InlineData(@"\[\frac{1}{2}\]", @"\frac{1}{2}", true)]
+    [InlineData(@"$$ \frac{1}{2} $$", @"\frac{1}{2}", true)]
+    [InlineData("\\[\n\\frac{1}{2}\n\\]", @"\frac{1}{2}", true)]
+    [InlineData("$$\n\\frac{1}{2}\n$$", @"\frac{1}{2}", true)]
+    public void TypesetsInlineAndDisplayMath(string markdown, string latex, bool display)
+    {
+        var root = new ChatMarkdownEngine().TransformElement(markdown + "\n\nAfter the formula.");
+        var block = Assert.IsType<CTextBlock>(root.Children.First().Control);
+        var formula = Assert.Single(block.Content.OfType<CInlineUIContainer>());
+        var view = Assert.IsAssignableFrom<Control>(formula.Content);
+        Assert.Equal(latex, Avalonia.Automation.AutomationProperties.GetName(view).Trim());
+        Assert.Contains(latex, block.Text);
+        Assert.Equal(display, block.TextAlignment == Avalonia.Media.TextAlignment.Center);
+        var renderSize = new Avalonia.Size(160, 100);
+        block.Measure(renderSize);
+        block.Arrange(new Avalonia.Rect(renderSize));
+        using var bitmap = new Avalonia.Media.Imaging.RenderTargetBitmap(new Avalonia.PixelSize(160, 100));
+        bitmap.Render(block);
+        Assert.Equal("After the formula.", Assert.IsType<CTextBlock>(root.Children.Last().Control).Text);
+    }
+
+    [Trait("Category", "CI")]
+    [AvaloniaTheory]
+    [InlineData(@"`\(x\)` and `$y$`", @"\(x\) and $y$")]
+    [InlineData(@"\\(x\\) and \$y\$", @"\(x\) and $y$")]
+    [InlineData("Prices are $5 or $10.", "Prices are $5 or $10.")]
+    [InlineData(@"Unrecognized: $\notarealmacro{x}$", @"Unrecognized: $\notarealmacro{x}$")]
+    public void PreservesNonMathText(string markdown, string expected)
+    {
+        var root = new ChatMarkdownEngine().TransformElement(markdown);
+        var block = Assert.IsType<CTextBlock>(Assert.Single(root.Children).Control);
+        Assert.Empty(block.Content.OfType<CInlineUIContainer>());
+        Assert.Equal(expected, block.Text);
+    }
+
     private static IEnumerable<DocumentElement> Descendants(DocumentElement element)
     {
         foreach (var child in element.Children)
