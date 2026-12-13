@@ -12,7 +12,6 @@ using ColorDocument.Avalonia.DocumentElements;
 using ColorTextBlock.Avalonia;
 using Markdig;
 using Markdig.Extensions.EmphasisExtras;
-using Markdig.Extensions.Mathematics;
 using Markdig.Extensions.Tables;
 using Markdig.Extensions.TaskLists;
 using Markdig.Syntax;
@@ -35,8 +34,10 @@ public sealed class ChatMarkdownEngine : IMarkdownEngine2
     private static MarkdownPipeline CreatePipeline()
     {
         var builder = new MarkdownPipelineBuilder().UsePipeTables().UseEmphasisExtras(EmphasisExtraOptions.Strikethrough)
-            .UseTaskLists().UseAutoLinks().UseMathematics().DisableHtml();
+            .UseTaskLists().UseAutoLinks().DisableHtml();
         builder.InlineParsers.Insert(0, new ChatMath.DelimitedInlineParser());
+        builder.InlineParsers.Insert(0, new ChatMath.DollarInlineParser());
+        builder.BlockParsers.Insert(0, new ChatMath.DollarBlockParser());
         builder.BlockParsers.Insert(0, new ChatMath.BackslashBlockParser());
         builder.BlockParsers.Insert(0, new MathEnvironments.Parser());
         return builder.Build();
@@ -71,32 +72,31 @@ public sealed class ChatMarkdownEngine : IMarkdownEngine2
             switch (block)
             {
                 case HeadingBlock heading:
-                    yield return new HeaderElement(Inlines(heading.Inline), heading.Level);
+                    var headingInlines = Inlines(heading.Inline);
+                    yield return HasMath(headingInlines) ? new MathHeader(headingInlines, heading.Level) : new HeaderElement(headingInlines, heading.Level);
                     break;
-                case ParagraphBlock { Inline.FirstChild: MathInline math } when math.NextSibling is null && ChatMath.IsDisplay(math):
-                    yield return new CTextBlockElement([RenderMath(math)], "Paragraph", TextAlignment.Center);
+                case ParagraphBlock { Inline.FirstChild: ChatMath.SourceInline math } when math.NextSibling is null && ChatMath.IsDisplay(math):
+                    yield return TextElement([RenderMath(math)], TextAlignment.Center);
                     break;
                 case ParagraphBlock paragraph:
                     // Linked images render below their paragraph; a paragraph of only images is replaced.
                     var images = new List<(string Url, string Alt)>();
                     var inlines = Inlines(paragraph.Inline, images);
                     if (images.Count == 0 || paragraph.Inline?.Any(i => i is not LineBreakInline && !(i is LinkInline { IsImage: true }) && !(i is LiteralInline l && l.Content.IsEmptyOrWhitespace())) == true)
-                        yield return new CTextBlockElement(inlines, "Paragraph");
+                        yield return TextElement(inlines);
                     foreach (var (url, alt) in images) yield return new ImageElement(url, alt);
                     break;
                 case MathEnvironments.DisplayBlock environment:
                     var environmentSource = environment.Lines.ToString();
                     yield return environment.Complete
-                        ? new CTextBlockElement([ChatMath.Render(environmentSource, environmentSource, display: true)], "Paragraph", TextAlignment.Center)
+                        ? TextElement([ChatMath.Render(environmentSource, environmentSource, display: true)], TextAlignment.Center)
                         : new CTextBlockElement([new CRun { Text = environmentSource }], "Paragraph");
                     break;
-                case MathBlock math:
+                case ChatMath.SourceBlock math:
                     var latex = math.Lines.ToString();
-                    var opening = math.FencedChar == '[' ? @"\[" : "$$";
-                    var closing = math.FencedChar == '[' ? @"\]" : "$$";
-                    var source = opening + "\n" + latex;
-                    if (math.ClosingFencedCharCount > 0)
-                        yield return new CTextBlockElement([ChatMath.Render(latex, source + "\n" + closing, display: true)], "Paragraph", TextAlignment.Center);
+                    var source = math.Opening + "\n" + latex;
+                    if (math.Closing is { } closing)
+                        yield return TextElement([ChatMath.Render(latex, source + "\n" + closing, display: true)], TextAlignment.Center);
                     else yield return new CTextBlockElement([new CRun { Text = source }], "Paragraph");
                     break;
                 case CodeBlock code:
@@ -125,7 +125,7 @@ public sealed class ChatMarkdownEngine : IMarkdownEngine2
                     foreach (var child in Blocks(container)) yield return child;
                     break;
                 case LeafBlock leaf:
-                    yield return new CTextBlockElement(leaf.Inline is { } inline ? Inlines(inline) : [new CRun { Text = leaf.Lines.ToString() }]);
+                    yield return TextElement(leaf.Inline is { } inline ? Inlines(inline) : [new CRun { Text = leaf.Lines.ToString() }]);
                     break;
             }
         }
@@ -166,7 +166,7 @@ public sealed class ChatMarkdownEngine : IMarkdownEngine2
                     if (insideLink || !LinkAgentRules) result.Add(new CRun { Text = text });
                     else AddRuleCitations(result, text);
                     break;
-                case MathInline math:
+                case ChatMath.SourceInline math:
                     result.Add(RenderMath(math));
                     break;
                 case CodeInline code:
@@ -218,17 +218,23 @@ public sealed class ChatMarkdownEngine : IMarkdownEngine2
         }
         return result.ToArray();
     }
-    private static CInline RenderMath(MathInline math)
+    private static CInline RenderMath(ChatMath.SourceInline math) =>
+        ChatMath.Render(math.Content.ToString(), math.Source, ChatMath.IsDisplay(math));
+
+    private static bool HasMath(IEnumerable<CInline> inlines) =>
+        inlines.Any(inline => inline is ChatMath.FormulaInline || inline is CSpan span && HasMath(span.Content));
+
+    private static CTextBlockElement TextElement(CInline[] inlines, TextAlignment alignment = TextAlignment.Left) =>
+        HasMath(inlines) ? new MathTextElement(inlines, alignment) : new CTextBlockElement(inlines, "Paragraph", alignment);
+
+    private sealed class MathTextElement(CInline[] inlines, TextAlignment alignment) : CTextBlockElement(inlines, "Paragraph", alignment)
     {
-        var latex = math.Content.ToString();
-        var source = math.Delimiter switch
-        {
-            '(' => @"\(" + latex + @"\)",
-            '[' => @"\[" + latex + @"\]",
-            _ when math.DelimiterCount == 2 => "$$" + latex + "$$",
-            _ => "$" + latex + "$"
-        };
-        return ChatMath.Render(latex, source, ChatMath.IsDisplay(math));
+        public override void ConstructSelectedText(StringBuilder builder) => builder.Append(ChatMarkdown.SelectedBlockSource((CTextBlock)Control));
+    }
+
+    private sealed class MathHeader(CInline[] inlines, int level) : HeaderElement(inlines, level)
+    {
+        public override void ConstructSelectedText(StringBuilder builder) => builder.Append(ChatMarkdown.SelectedBlockSource((CTextBlock)Control));
     }
 
     private void AddRuleCitations(List<CInline> inlines, string text)

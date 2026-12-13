@@ -27,9 +27,49 @@ internal static class ChatMath
             : new CRun { Text = source };
     }
 
-    private sealed class FormulaInline(FormulaView view, string source) : CInlineUIContainer(view)
+    internal sealed class FormulaInline(Control view, string source) : CInlineUIContainer(view)
     {
         public override string AsString() => source;
+    }
+
+    internal sealed class SourceInline(string source) : MathInline
+    {
+        internal string Source { get; } = source;
+    }
+
+    internal sealed class SourceBlock(BlockParser parser, string opening) : MathBlock(parser)
+    {
+        internal string Opening { get; } = opening;
+        internal string? Closing { get; set; }
+    }
+
+    internal sealed class DollarBlockParser : MathBlockParser
+    {
+        protected override MathBlock CreateFencedBlock(BlockProcessor processor) => new SourceBlock(this, processor.Line.ToString());
+
+        public override BlockState TryContinue(BlockProcessor processor, Block block)
+        {
+            var line = processor.Line;
+            var result = base.TryContinue(processor, block);
+            if (result == BlockState.BreakDiscard) ((SourceBlock)block).Closing = line.ToString();
+            return result;
+        }
+    }
+
+    internal sealed class DollarInlineParser : MathInlineParser
+    {
+        public override bool Match(InlineProcessor processor, ref StringSlice slice)
+        {
+            var start = slice.Start;
+            if (!base.Match(processor, ref slice)) return false;
+            var math = (MathInline)processor.Inline!;
+            processor.Inline = new SourceInline(slice.Text[start..slice.Start])
+            {
+                Content = math.Content, Delimiter = math.Delimiter, DelimiterCount = math.DelimiterCount,
+                Span = math.Span, Line = math.Line, Column = math.Column
+            };
+            return true;
+        }
     }
 
     private sealed class FormulaView : Control
@@ -104,7 +144,7 @@ internal static class ChatMath
                 var content = new StringSlice(slice.Text, start + 2, i - 1);
                 if (content.IsEmptyOrWhitespace()) return false;
                 var sourceStart = processor.GetSourcePosition(start, out var line, out var column);
-                processor.Inline = new MathInline
+                processor.Inline = new SourceInline(slice.Text[start..(i + 2)])
                 {
                     Span = new SourceSpan(sourceStart, processor.GetSourcePosition(i + 1)),
                     Line = line, Column = column, Delimiter = opener, DelimiterCount = dollars ? 2 : 1, Content = content
@@ -123,7 +163,7 @@ internal static class ChatMath
         public override BlockState TryOpen(BlockProcessor processor)
         {
             if (processor.IsCodeIndent || !IsFence(processor.Line, '[')) return BlockState.None;
-            processor.NewBlocks.Push(new MathBlock(this) { FencedChar = '[', Column = processor.Column, Span = new SourceSpan(processor.Start, processor.Line.End) });
+            processor.NewBlocks.Push(new SourceBlock(this, processor.Line.ToString()) { Column = processor.Column, Span = new SourceSpan(processor.Start, processor.Line.End) });
             return BlockState.ContinueDiscard;
         }
 
@@ -131,7 +171,7 @@ internal static class ChatMath
         {
             if (!processor.IsCodeIndent && IsFence(processor.Line, ']'))
             {
-                ((MathBlock)block).ClosingFencedCharCount = 1;
+                ((SourceBlock)block).Closing = processor.Line.ToString();
                 block.UpdateSpanEnd(processor.Line.End);
                 return BlockState.BreakDiscard;
             }

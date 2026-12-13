@@ -394,6 +394,16 @@ public sealed class ChatMarkdown : MarkdownScrollViewer
         foreach (var block in this.GetVisualDescendants().OfType<CTextBlock>())
         {
             if (block.Selection is not { } range) continue;
+            // Math document elements already supplied their source in document order.
+            if (SelectionGeometry(block).Any(IsFormulaGeometry))
+            {
+                var source = SelectedBlockSource(block);
+                if (source.Length == 0) continue;
+                logicalBlocks.Add(source);
+                var sourceIndex = selected.IndexOf(source, cursor, StringComparison.Ordinal);
+                if (sourceIndex >= 0) cursor = sourceIndex + source.Length;
+                continue;
+            }
             var rendered = block.GetSelectedText();
             if (rendered.Length == 0) continue;
             var (from, to) = CopyRange(block, range.From, range.To);
@@ -406,15 +416,41 @@ public sealed class ChatMarkdown : MarkdownScrollViewer
         }
         return selected.Length == 0 ? string.Join("\n", logicalBlocks) : selected;
     }
+    internal static string SelectedBlockSource(CTextBlock block)
+    {
+        if (block.Selection is not { } range) return "";
+        var (from, to) = CopyRange(block, range.From, range.To);
+        return block.Text[from..to];
+    }
+
     // The renderer records the leading index even when the pointer hits the trailing half of a glyph.
     // Include its trailing length when translating the selection to clipboard text.
     private static (int From, int To) CopyRange(CTextBlock block, int from, int to)
     {
         from += BeginSelection(block) is { } begin ? TrailingLength(begin) : 0;
         to += EndSelection(block) is { } end ? TrailingLength(end) : 0;
-        return (Math.Clamp(Math.Min(from, to), 0, block.Text.Length), Math.Clamp(Math.Max(from, to), 0, block.Text.Length));
+        // Each embedded formula occupies one caret position but adds its full
+        // LaTeX source to the logical text. Translate both endpoints for plain and HTML copy.
+        var caret = 0;
+        var sourceFrom = from;
+        var sourceTo = to;
+        foreach (var geometry in SelectionGeometry(block))
+        {
+            caret += geometry.CaretLength;
+            if (caret > Math.Max(from, to)) break;
+            if (!IsFormulaGeometry(geometry)) continue;
+            var extra = geometry.Owner.AsString().Length - geometry.CaretLength;
+            if (from >= caret) sourceFrom += extra;
+            if (to >= caret) sourceTo += extra;
+        }
+        return (Math.Clamp(Math.Min(sourceFrom, sourceTo), 0, block.Text.Length), Math.Clamp(Math.Max(sourceFrom, sourceTo), 0, block.Text.Length));
     }
 
+    private static bool IsFormulaGeometry(ColorTextBlock.Avalonia.Geometries.CGeometry geometry) =>
+        geometry.Owner is ChatMath.FormulaInline && geometry.CaretLength > 0;
+
+    [System.Runtime.CompilerServices.UnsafeAccessor(System.Runtime.CompilerServices.UnsafeAccessorKind.Field, Name = "_metries")]
+    private static extern ref List<ColorTextBlock.Avalonia.Geometries.CGeometry> SelectionGeometry(CTextBlock block);
     [System.Runtime.CompilerServices.UnsafeAccessor(System.Runtime.CompilerServices.UnsafeAccessorKind.Field, Name = "_beginSelect")]
     private static extern ref ColorTextBlock.Avalonia.TextPointer? BeginSelection(CTextBlock block);
     [System.Runtime.CompilerServices.UnsafeAccessor(System.Runtime.CompilerServices.UnsafeAccessorKind.Field, Name = "_endSelect")]

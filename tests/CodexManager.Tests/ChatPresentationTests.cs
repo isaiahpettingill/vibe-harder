@@ -42,6 +42,56 @@ public class ChatPresentationTests
         finally { window.Close(); }
     }
 
+    [AvaloniaTheory]
+    [InlineData(@"Let $ x < y $ hold.", 4, 5, @"$ x < y $")]
+    [InlineData(@"Let $ x < y $ hold.", 0, 11, @"Let $ x < y $ hold.")]
+    [InlineData(@"Let $ x < y $ hold.", 6, 11, "hold.")]
+    [InlineData(@"# Value **\(\tfrac34\)**", 6, 7, @"\(\tfrac34\)")]
+    [InlineData("\\[\n\\boxed{\\frac{7}{32}}\n\\]", 0, 1, "\\[\n\\boxed{\\frac{7}{32}}\n\\]")]
+    [InlineData("$$  \nx^2\n$$ ", 0, 1, "$$  \nx^2\n$$ ")]
+    public async Task SelectingMathCopiesOriginalSource(string markdown, int from, int to, string expected)
+    {
+        var view = new ChatMarkdown { Text = markdown };
+        var window = new Window { Content = view, Width = 420, Height = 240 }; window.Show();
+        try
+        {
+            await Task.Delay(150, TestContext.Current.CancellationToken); window.UpdateLayout();
+            var block = Assert.Single(view.GetVisualDescendants().OfType<CTextBlock>());
+            block.Select(from, to);
+            await view.Copy(true);
+            using var data = await window.Clipboard!.TryGetDataAsync();
+            Assert.NotNull(data);
+            Assert.Equal(expected, await data.TryGetTextAsync());
+            var htmlFormat = DataFormat.CreateBytesPlatformFormat(OperatingSystem.IsWindows() ? "HTML Format" : OperatingSystem.IsMacOS() ? "public.html" : "text/html");
+            var html = Encoding.UTF8.GetString((await data.TryGetValueAsync(htmlFormat))!);
+            Assert.Contains(System.Net.WebUtility.HtmlEncode(expected), System.Text.RegularExpressions.Regex.Replace(html, "<[^>]+>", ""));
+        }
+        finally { window.Close(); }
+    }
+
+    [AvaloniaTheory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task DraggingAcrossMathAndProseKeepsTheirSourceInOrder(bool backwards)
+    {
+        const string formula = "\\[\n\\boxed{x^2}\n\\]";
+        var view = new ChatMarkdown { Text = "Before.\n\n" + formula + "\n\nAfter." };
+        var window = new Window { Content = view, Width = 420, Height = 240 }; window.Show();
+        try
+        {
+            await Task.Delay(150, TestContext.Current.CancellationToken); window.UpdateLayout();
+            var blocks = view.GetVisualDescendants().OfType<CTextBlock>().ToArray();
+            var start = blocks[0].TranslatePoint(new Point(0, blocks[0].Bounds.Height / 2), window)!.Value;
+            var end = blocks[^1].TranslatePoint(new Point(blocks[^1].Bounds.Width - 1, blocks[^1].Bounds.Height / 2), window)!.Value;
+            if (backwards) (start, end) = (end, start);
+            window.MouseDown(start, MouseButton.Left); window.MouseMove(end); window.MouseUp(end, MouseButton.Left);
+            await view.Copy(true);
+            using var data = await window.Clipboard!.TryGetDataAsync();
+            Assert.Equal("Before.\n" + formula + "\nAfter.", await data!.TryGetTextAsync());
+        }
+        finally { window.Close(); }
+    }
+
     [AvaloniaFact]
     public async Task ControlClickActivatesMarkdownLinkWithoutSelectingText()
     {
