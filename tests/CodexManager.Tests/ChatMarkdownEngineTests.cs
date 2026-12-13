@@ -100,12 +100,17 @@ public class ChatMarkdownEngineTests
     [InlineData(@"$$ \frac{1}{2} $$", @"\frac{1}{2}", true)]
     [InlineData("\\[\n\\frac{1}{2}\n\\]", @"\frac{1}{2}", true)]
     [InlineData("$$\n\\frac{1}{2}\n$$", @"\frac{1}{2}", true)]
-    public void TypesetsInlineAndDisplayMath(string markdown, string latex, bool display)
+    [InlineData(@"Bounds \(x\) to \(\tfrac34\).", @"\tfrac34", false, 2)]
+    [InlineData(@"Height \(y=\tfrac12\).", @"y=\tfrac12", false)]
+    [InlineData(@"Value $\dfrac{1+x}{2}$.", @"\dfrac{1+x}{2}", false)]
+    [InlineData("\\[\n\\int_0^{1/2}\\int_x^{3/4} 8xy\\,dy\\,dx\n=\\int_0^{1/2}4x\\left(\\frac9{16}-x^2\\right)\\,dx\n=\\boxed{\\frac7{32}}.\n\\]", "\\int_0^{1/2}\\int_x^{3/4} 8xy\\,dy\\,dx\n=\\int_0^{1/2}4x\\left(\\frac9{16}-x^2\\right)\\,dx\n=\\boxed{\\frac7{32}}.", true)]
+    public void TypesetsInlineAndDisplayMath(string markdown, string latex, bool display, int formulaCount = 1)
     {
         var root = new ChatMarkdownEngine().TransformElement(markdown + "\n\nAfter the formula.");
         var block = Assert.IsType<CTextBlock>(root.Children.First().Control);
-        var formula = Assert.Single(block.Content.OfType<CInlineUIContainer>());
-        var view = Assert.IsAssignableFrom<Control>(formula.Content);
+        var formulas = block.Content.OfType<CInlineUIContainer>().ToArray();
+        Assert.Equal(formulaCount, formulas.Length);
+        var view = Assert.IsAssignableFrom<Control>(formulas[^1].Content);
         Assert.Equal(latex, Avalonia.Automation.AutomationProperties.GetName(view).Trim());
         Assert.Contains(latex, block.Text);
         Assert.Equal(display, block.TextAlignment == Avalonia.Media.TextAlignment.Center);
@@ -123,6 +128,7 @@ public class ChatMarkdownEngineTests
     [InlineData(@"\\(x\\) and \$y\$", @"\(x\) and $y$")]
     [InlineData("Prices are $5 or $10.", "Prices are $5 or $10.")]
     [InlineData(@"Unrecognized: $\notarealmacro{x}$", @"Unrecognized: $\notarealmacro{x}$")]
+    [InlineData(@"Incomplete: \(\tfrac{1}\)", @"Incomplete: \(\tfrac{1}\)")]
     public void PreservesNonMathText(string markdown, string expected)
     {
         var root = new ChatMarkdownEngine().TransformElement(markdown);

@@ -3,7 +3,6 @@ using Avalonia.Controls;
 using Avalonia.Media;
 using ColorTextBlock.Avalonia;
 using CSharpMath.Atom;
-using CSharpMath.Avalonia;
 using Markdig.Extensions.Mathematics;
 using Markdig.Helpers;
 using Markdig.Parsers;
@@ -22,7 +21,7 @@ internal static class ChatMath
         // Bound the work and nesting passed to the typesetter for arbitrary chat text.
         if (string.IsNullOrWhiteSpace(latex) || latex.Length > MaxFormulaLength || latex.Count(c => c is '\\' or '{' or '^' or '_') > 128)
             return new CRun { Text = source };
-        var painter = new MathPainter { LineStyle = display ? LineStyle.Display : LineStyle.Text, LaTeX = latex };
+        var painter = new ChatMathPainter { LineStyle = display ? LineStyle.Display : LineStyle.Text, LaTeX = latex };
         return painter.ErrorMessage is null
             ? new FormulaInline(new FormulaView(painter, latex), source)
             : new CRun { Text = source };
@@ -37,7 +36,7 @@ internal static class ChatMath
     {
         private static readonly StyledProperty<double> FormulaFontSizeProperty = AvaloniaProperty.Register<FormulaView, double>("FormulaFontSize", 14);
         private static readonly StyledProperty<IBrush?> FormulaForegroundProperty = AvaloniaProperty.Register<FormulaView, IBrush?>("FormulaForeground");
-        private readonly MathPainter painter;
+        private readonly ChatMathPainter painter;
         private Size naturalSize;
 
         static FormulaView()
@@ -46,7 +45,7 @@ internal static class ChatMath
             AffectsRender<FormulaView>(FormulaForegroundProperty);
         }
 
-        internal FormulaView(MathPainter painter, string latex)
+        internal FormulaView(ChatMathPainter painter, string latex)
         {
             this.painter = painter;
             IsHitTestVisible = false;
@@ -72,7 +71,7 @@ internal static class ChatMath
             if (scale <= 0) return;
             painter.TextColor = (GetValue(FormulaForegroundProperty) as ISolidColorBrush)?.Color ?? Colors.Black;
             using var transform = context.PushTransform(Matrix.CreateScale(scale, scale));
-            painter.Draw(new AvaloniaCanvas(context, naturalSize), CSharpMath.Rendering.FrontEnd.TextAlignment.TopLeft);
+            painter.Draw(context, naturalSize);
         }
     }
 
