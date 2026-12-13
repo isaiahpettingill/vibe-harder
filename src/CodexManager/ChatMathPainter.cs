@@ -18,6 +18,8 @@ internal sealed class ChatMathPainter : MathPainter<ICanvas, Color>
     {
         LaTeXSettings.Commands.Add(@"\tfrac", (parser, _, _) => ReadFraction(parser, LineStyle.Text));
         LaTeXSettings.Commands.Add(@"\dfrac", (parser, _, _) => ReadFraction(parser, LineStyle.Display));
+        LaTeXSettings.Commands.Add(@"\tbinom", (parser, _, _) => ReadFraction(parser, LineStyle.Text, binomial: true));
+        LaTeXSettings.Commands.Add(@"\dbinom", (parser, _, _) => ReadFraction(parser, LineStyle.Display, binomial: true));
         LaTeXSettings.Commands.Add(@"\boxed", (parser, _, _) => ReadArgument(parser).Bind(inner =>
         {
             inner.Insert(0, new Style(LineStyle.Display));
@@ -25,9 +27,17 @@ internal sealed class ChatMathPainter : MathPainter<ICanvas, Color>
         }));
     }
 
-    private static Result<(MathAtom? Atom, MathList? Return)> ReadFraction(LaTeXParser parser, LineStyle style) =>
+    private static Result<(MathAtom? Atom, MathList? Return)> ReadFraction(LaTeXParser parser, LineStyle style, bool binomial = false) =>
         ReadArgument(parser).Bind(numerator => ReadArgument(parser).Bind(denominator =>
-            Atom(new Inner(Boundary.Empty, new MathList(new Style(style), new Fraction(numerator, denominator)), Boundary.Empty))));
+        {
+            var fraction = new Fraction(numerator, denominator, hasRule: !binomial);
+            if (binomial)
+            {
+                fraction.LeftDelimiter = new Boundary("(");
+                fraction.RightDelimiter = new Boundary(")");
+            }
+            return Atom(new Inner(Boundary.Empty, new MathList(new Style(style), fraction), Boundary.Empty));
+        }));
 
     private static Result<MathList> ReadArgument(LaTeXParser parser)
     {

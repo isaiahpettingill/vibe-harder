@@ -12,7 +12,7 @@ namespace CodexManager;
 
 internal static class ChatMath
 {
-    private const int MaxFormulaLength = 4096;
+    internal const int MaxFormulaLength = 4096;
 
     internal static bool IsDisplay(MathInline inline) => inline.Delimiter is '[' || inline.DelimiterCount == 2;
 
@@ -21,7 +21,7 @@ internal static class ChatMath
         // Bound the work and nesting passed to the typesetter for arbitrary chat text.
         if (string.IsNullOrWhiteSpace(latex) || latex.Length > MaxFormulaLength || latex.Count(c => c is '\\' or '{' or '^' or '_') > 128)
             return new CRun { Text = source };
-        var painter = new ChatMathPainter { LineStyle = display ? LineStyle.Display : LineStyle.Text, LaTeX = latex };
+        var painter = new ChatMathPainter { LineStyle = display ? LineStyle.Display : LineStyle.Text, LaTeX = MathEnvironments.Normalize(latex) };
         return painter.ErrorMessage is null
             ? new FormulaInline(new FormulaView(painter, latex), source)
             : new CRun { Text = source };
@@ -77,30 +77,37 @@ internal static class ChatMath
 
     // Let Markdig decide where Markdown can contain math, so code spans/fences and
     // escaped delimiters never get rewritten by a text preprocessor.
-    internal sealed class BackslashInlineParser : InlineParser
+    internal sealed class DelimitedInlineParser : InlineParser
     {
-        public BackslashInlineParser() => OpeningCharacters = ['\\'];
+        public DelimitedInlineParser() => OpeningCharacters = ['\\', '$'];
 
         public override bool Match(InlineProcessor processor, ref StringSlice slice)
         {
             var opener = slice.PeekChar();
-            if (opener is not ('(' or '[')) return false;
-            var closer = opener == '(' ? ')' : ']';
+            var dollars = slice.CurrentChar == '$';
+            if (dollars ? opener != '$' || slice.PeekCharExtra(-1) == '$' || slice.PeekChar(2) == '$' : opener is not ('(' or '[')) return false;
+            var closer = dollars ? '$' : opener == '(' ? ')' : ']';
             var start = slice.Start;
             var end = Math.Min(slice.End, start + MaxFormulaLength + 3);
             for (var i = start + 2; i < end; i++)
             {
                 var c = slice.Text[i];
                 if (opener == '(' && c is ('\n' or '\r')) return false;
-                if (c != '\\') continue;
-                if (slice.Text[i + 1] != closer) { i++; continue; }
+                if (dollars && c == '\\') { i++; continue; }
+                if (c != (dollars ? '$' : '\\')) continue;
+                if (slice.Text[i + 1] != closer) { if (!dollars) i++; continue; }
+                if (dollars && i + 2 <= slice.End && slice.Text[i + 2] == '$')
+                {
+                    while (i < end && slice.Text[i + 1] == '$') i++;
+                    continue;
+                }
                 var content = new StringSlice(slice.Text, start + 2, i - 1);
                 if (content.IsEmptyOrWhitespace()) return false;
                 var sourceStart = processor.GetSourcePosition(start, out var line, out var column);
                 processor.Inline = new MathInline
                 {
                     Span = new SourceSpan(sourceStart, processor.GetSourcePosition(i + 1)),
-                    Line = line, Column = column, Delimiter = opener, DelimiterCount = 1, Content = content
+                    Line = line, Column = column, Delimiter = opener, DelimiterCount = dollars ? 2 : 1, Content = content
                 };
                 slice.Start = i + 2;
                 return true;

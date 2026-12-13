@@ -122,9 +122,28 @@ public class ChatMarkdownEngineTests
         Assert.Equal("After the formula.", Assert.IsType<CTextBlock>(root.Children.Last().Control).Text);
     }
 
+    public static TheoryData<string, string> MathEnvironmentsAndMultilineDelimiters => new()
+    {
+        { "$$x^2\n+y^2=z^2$$", "x^2\n+y^2=z^2" },
+        { "\\begin{align*}\na &= b \\\\\nb &= c\n\\end{align*}", "\\begin{align*}\na &= b \\\\\nb &= c\n\\end{align*}" },
+        { @"\begin{equation*}\dbinom{n}{k}=\frac{n!}{k!(n-k)!}\end{equation*}", @"\begin{equation*}\dbinom{n}{k}=\frac{n!}{k!(n-k)!}\end{equation*}" },
+        { @"\[\begin{gathered}x=1 \\ y=2\end{gathered}\]", @"\begin{gathered}x=1 \\ y=2\end{gathered}" },
+        { @"\[\begin{cases}0 & \text{if } x<0 \\ x & \text{otherwise}\end{cases}\]", @"\begin{cases}0 & \text{if } x<0 \\ x & \text{otherwise}\end{cases}" },
+        { @"\begin{pmatrix}1 & 2 \\ 3 & 4\end{pmatrix}", @"\begin{pmatrix}1 & 2 \\ 3 & 4\end{pmatrix}" },
+        { "\\begin{pmatrix}\n\\begin{pmatrix}1\\end{pmatrix}\n\\end{pmatrix}", "\\begin{pmatrix}\n\\begin{pmatrix}1\\end{pmatrix}\n\\end{pmatrix}" }
+    };
+
+    [Trait("Category", "CI")]
+    [AvaloniaTheory]
+    [MemberData(nameof(MathEnvironmentsAndMultilineDelimiters))]
+    public void TypesetsMathEnvironmentsAndMultilineDelimiters(string markdown, string latex) =>
+        TypesetsInlineAndDisplayMath(markdown, latex, display: true);
+
     [Trait("Category", "CI")]
     [AvaloniaTheory]
     [InlineData(@"`\(x\)` and `$y$`", @"\(x\) and $y$")]
+    [InlineData(@"`\begin{align*}a &= b\end{align*}`", @"\begin{align*}a &= b\end{align*}")]
+    [InlineData(@"\begin{align*}a &= b", @"\begin{align*}a &= b")]
     [InlineData(@"\\(x\\) and \$y\$", @"\(x\) and $y$")]
     [InlineData("Prices are $5 or $10.", "Prices are $5 or $10.")]
     [InlineData(@"Unrecognized: $\notarealmacro{x}$", @"Unrecognized: $\notarealmacro{x}$")]

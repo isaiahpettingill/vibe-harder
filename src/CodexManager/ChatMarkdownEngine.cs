@@ -36,8 +36,9 @@ public sealed class ChatMarkdownEngine : IMarkdownEngine2
     {
         var builder = new MarkdownPipelineBuilder().UsePipeTables().UseEmphasisExtras(EmphasisExtraOptions.Strikethrough)
             .UseTaskLists().UseAutoLinks().UseMathematics().DisableHtml();
-        builder.InlineParsers.Insert(0, new ChatMath.BackslashInlineParser());
+        builder.InlineParsers.Insert(0, new ChatMath.DelimitedInlineParser());
         builder.BlockParsers.Insert(0, new ChatMath.BackslashBlockParser());
+        builder.BlockParsers.Insert(0, new MathEnvironments.Parser());
         return builder.Build();
     }
     private static readonly SyntaxHighlightProvider Highlighting = new([]);
@@ -82,6 +83,12 @@ public sealed class ChatMarkdownEngine : IMarkdownEngine2
                     if (images.Count == 0 || paragraph.Inline?.Any(i => i is not LineBreakInline && !(i is LinkInline { IsImage: true }) && !(i is LiteralInline l && l.Content.IsEmptyOrWhitespace())) == true)
                         yield return new CTextBlockElement(inlines, "Paragraph");
                     foreach (var (url, alt) in images) yield return new ImageElement(url, alt);
+                    break;
+                case MathEnvironments.DisplayBlock environment:
+                    var environmentSource = environment.Lines.ToString();
+                    yield return environment.Complete
+                        ? new CTextBlockElement([ChatMath.Render(environmentSource, environmentSource, display: true)], "Paragraph", TextAlignment.Center)
+                        : new CTextBlockElement([new CRun { Text = environmentSource }], "Paragraph");
                     break;
                 case MathBlock math:
                     var latex = math.Lines.ToString();
