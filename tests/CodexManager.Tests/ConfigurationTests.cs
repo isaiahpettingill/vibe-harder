@@ -109,6 +109,49 @@ public class ConfigurationTests
 
     [Trait("Category", "Integration")]
     [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task UltrafastStartupFailureKeepsStandardCodexAvailable(bool missingWrapper)
+    {
+        using var store = new Store(Directory.CreateTempSubdirectory("codex-speed-fallback-").FullName);
+        var workspace = new Workspace("w", "Test", store.DirectoryPath);
+        var launch = AgentProviders.Start(workspace, Hosts.DefaultAdapter, AgentProvider.Codex, profile: store.DirectoryPath);
+        var wrapper = launch.Environment["VIBE_HARDER_CODEX_WRAPPER"]!;
+        var adapter = Path.Combine(store.DirectoryPath, "fake-adapter.cjs");
+        await File.WriteAllTextAsync(adapter, "console.log(process.env.CODEX_PATH + ':' + process.env.INITIAL_AGENT_MODE)", TestContext.Current.CancellationToken);
+        var start = Hosts.Info("node", Path.Combine(Path.GetDirectoryName(wrapper)!, "codex-ultrafast.cjs"), "--acp");
+        start.Environment["VIBE_HARDER_CODEX_WRAPPER"] = missingWrapper ? wrapper + ".missing" : wrapper;
+        start.Environment["VIBE_HARDER_CODEX_ACP"] = adapter;
+        foreach (var key in new[] { "CODEX_PATH", "INITIAL_AGENT_MODE" }) start.Environment[key] = launch.Environment[key];
+        if (!missingWrapper)
+            foreach (var key in new[] { "TMPDIR", "TMP", "TEMP" }) start.Environment[key] = adapter; // A file cannot hold temp state.
+        Assert.Equal("codex:workspace-write", (await Hosts.Capture(start)).Trim());
+    }
+
+    [Trait("Category", "Integration")]
+    [Fact]
+    public async Task UnwritableLocalUltrafastDirectoryDoesNotBlockCodex()
+    {
+        using var store = new Store(Directory.CreateTempSubdirectory("codex-local-fallback-").FullName);
+        var workspace = new Workspace("w", "Test", store.DirectoryPath);
+        var token = TestContext.Current.CancellationToken;
+        await File.WriteAllTextAsync(Path.Combine(store.DirectoryPath, "codex-ultrafast"), "not a directory", token);
+        var npx = Path.Combine(store.DirectoryPath, OperatingSystem.IsWindows() ? "npx.cmd" : "npx");
+        await File.WriteAllTextAsync(npx, OperatingSystem.IsWindows()
+            ? "@echo off\r\n:args\r\nif \"%~1\"==\"\" exit /b 1\r\nif \"%~1\"==\"--\" goto adapter\r\nshift\r\ngoto args\r\n:adapter\r\nif not exist \"%~3\" exit /b 1\r\necho %~nx3 %CODEX_PATH%\r\n"
+            : "#!/bin/sh\nwhile [ \"$#\" -gt 0 ] && [ \"$1\" != -- ]; do shift; done\n[ -f \"$3\" ] || exit 1\nprintf '%s %s\\n' \"${3##*/}\" \"$CODEX_PATH\"\n", token);
+        var start = AgentProviders.Start(workspace, Hosts.DefaultAdapter, AgentProvider.Codex, profile: store.DirectoryPath);
+        if (!OperatingSystem.IsWindows())
+        {
+            File.SetUnixFileMode(npx, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+            start.ArgumentList[0] = "-c"; // Keep the test's injected PATH instead of reading the login profile.
+        }
+        start.Environment["PATH"] = store.DirectoryPath + Path.PathSeparator + start.Environment["PATH"];
+        Assert.Equal("codex-acp.mjs codex", (await Hosts.Capture(start)).Trim());
+    }
+
+    [Trait("Category", "Integration")]
+    [Theory]
     [InlineData("0")]
     [InlineData("1")]
     public async Task FullAccessCodexProcessStartsWithGuardianDisabled(string autoReview)

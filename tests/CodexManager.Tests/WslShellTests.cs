@@ -80,7 +80,7 @@ public class WslShellTests
             export SHELL="$home/shell" HOME="$home"
             unset NVM_DIR PNPM_HOME FNM_DIR
             bash -c
-            """ + " " + Hosts.Quote(Hosts.WslShellCommand("sh -c 'printf \"%s\\n\" \"$PATH\"; cat'"));
+            """.ReplaceLineEndings("\n") + " " + Hosts.Quote(Hosts.WslShellCommand("sh -c 'printf \"%s\\n\" \"$PATH\"; cat'"));
         var info = OperatingSystem.IsWindows() ? Hosts.Info("wsl.exe", "-d", distro!, "--exec", "bash", "-c", script) : Hosts.Info("bash", "-c", script);
         var timer = Stopwatch.StartNew();
         using var process = Process.Start(info)!;
@@ -118,6 +118,44 @@ public class WslShellTests
         var lines = (await output).Split('\n', StringSplitOptions.RemoveEmptyEntries);
         Assert.Equal("ACP frame", lines[0]);
         if (isolateMemory) Assert.True(int.Parse(lines[1]) >= 500);
+    }
+
+    [Trait("Category", "Integration")]
+    [Theory]
+    [InlineData(true, false)]
+    [InlineData(false, false)]
+    [InlineData(false, true)]
+    public async Task ManagedCodexLaunchesThroughTheMemoryScopeEvenWithoutUltrafast(bool bridgeWritable, bool fullAccess)
+    {
+        if (!OperatingSystem.IsWindows()) Assert.Skip("This launch path targets WSL.");
+        var distro = (await Hosts.Distros()).FirstOrDefault();
+        if (distro is null) Assert.Skip("No WSL distro is installed.");
+        using var store = new Store(Directory.CreateTempSubdirectory("wsl-codex-launch-").FullName);
+        var workspace = new Workspace("codex-wsl", "WSL", "/tmp", distro);
+        var command = Hosts.DefaultAdapter + (fullAccess ? " " + AgentProviders.FullAccessArgument : "");
+        var start = AgentProviders.Start(workspace, command, AgentProvider.Codex, profile: store.DirectoryPath);
+        // Exercise the real launcher without contacting npm or writing to the user's home directory.
+        var setup = """
+            home=$(mktemp -d) || exit 1
+            trap 'rm -rf -- "$home"' EXIT
+            export HOME="$home"
+            mkdir -p "$HOME/bin" "$HOME/.local/share"
+            export PATH="$HOME/bin:$PATH"
+            printf '%s\n' '#!/bin/sh' 'while [ "$1" != -- ] && [ "$#" -gt 0 ]; do shift; done' 'shift; [ "$1" = node ] && [ -r "$2" ] || exit 1' 'printf "%s\n" "${2##*/}" "$CODEX_PATH" "$INITIAL_AGENT_MODE"' > "$HOME/bin/npx"
+            chmod +x "$HOME/bin/npx"
+
+            """.ReplaceLineEndings("\n");
+        if (!bridgeWritable) setup += "touch \"$HOME/.local/share/vibe-harder\"\n";
+        var launch = Hosts.Info("wsl.exe", "-d", distro, "--exec", "bash", "-c", setup + "/bin/sh -c " + Hosts.Quote(start.ArgumentList.Last()));
+        var output = (await Hosts.Capture(launch)).Split('\n', StringSplitOptions.RemoveEmptyEntries);
+        Assert.Equal(bridgeWritable ? "codex-ultrafast.cjs" : "codex-acp.mjs", output[0]);
+        Assert.Equal(fullAccess ? "agent-full-access" : "workspace-write", output[2]);
+        if (fullAccess)
+        {
+            var check = Hosts.Info("wsl.exe", "-d", distro, "--exec", "sh", "-c", "test -x " + Hosts.Quote(output[1]));
+            await Hosts.Capture(check);
+        }
+        else Assert.Equal("codex", output[1]);
     }
 
     [Trait("Category", "Integration")]

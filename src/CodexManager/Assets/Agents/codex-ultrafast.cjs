@@ -56,28 +56,45 @@ function appServer() {
         if (directory) {
             const file = path.join(directory, 'models');
             const updated = JSON.stringify([...models].filter(([, supported]) => supported).map(([id]) => id));
-            fs.writeFileSync(file + '.tmp', updated);
-            fs.renameSync(file + '.tmp', file);
+            try {
+                fs.writeFileSync(file + '.tmp', updated);
+                fs.renameSync(file + '.tmp', file);
+            } catch { /* Model discovery still works without the speed cache. */ }
         }
     });
 }
 
 function adapter() {
-    const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'vh-codex-speed-'));
-    const selectedFile = path.join(directory, 'selected');
+    // The app ships its own adapter; a launcher without it still finds the npm package.
+    const script = process.env.VIBE_HARDER_CODEX_ACP || managed('@agentclientprotocol/codex-acp/dist/index.js');
     const wrapper = process.env.VIBE_HARDER_CODEX_WRAPPER;
+    let directory;
+    try {
+        if (!fs.statSync(wrapper).isFile()) throw new Error('Invalid Codex wrapper');
+        fs.accessSync(wrapper, process.platform === 'win32' ? fs.constants.F_OK : fs.constants.X_OK);
+        directory = fs.mkdtempSync(path.join(os.tmpdir(), 'vh-codex-speed-'));
+    } catch {
+        console.error('Codex Ultrafast state or wrapper is unavailable; running standard Codex.');
+        run(script, args.slice(1), process.env);
+        return;
+    }
+    const selectedFile = path.join(directory, 'selected');
     const env = { ...process.env, VIBE_HARDER_CODEX_SPEED_STATE: directory,
         CODEX_PATH: wrapper };
     const pending = new Map();
+    const speedError = { code: -32603, message: 'Unable to save Codex speed selection.' };
     let model, selected, speed, optionsSnapshot;
     const supports = id => {
         try { return JSON.parse(fs.readFileSync(path.join(directory, 'models'), 'utf8')).includes(id); }
         catch { return false; }
     };
     function select(next) {
-        selected = next;
-        if (next) fs.writeFileSync(selectedFile, JSON.stringify(next));
-        else fs.rmSync(selectedFile, { force: true });
+        try {
+            if (next) fs.writeFileSync(selectedFile, JSON.stringify(next));
+            else fs.rmSync(selectedFile, { force: true });
+            selected = next;
+            return true;
+        } catch { return false; }
     }
     function update(result) {
         if (!Array.isArray(result?.configOptions)) return;
@@ -97,15 +114,17 @@ function adapter() {
         else result.configOptions[index] = option;
         return true;
     }
-    // The app ships its own adapter; a launcher without it still finds the npm package.
-    const script = process.env.VIBE_HARDER_CODEX_ACP || managed('@agentclientprotocol/codex-acp/dist/index.js');
     run(script, args.slice(1), env, packet => {
         if (packet?.method !== 'session/set_config_option' || packet.params?.configId !== 'fast-mode' || !supports(model)) return;
         const { value, sessionId } = packet.params;
         if (typeof sessionId !== 'string' || !['off', 'on', 'ultrafast'].includes(value)) return;
         const choice = value === 'ultrafast' ? { model, sessionId } : undefined;
         if (!speed && value !== 'on') {
-            select(choice);
+            if (!select(choice)) {
+                process.stdout.write(JSON.stringify({ jsonrpc: '2.0', id: packet.id,
+                    error: speedError }) + '\n');
+                return false;
+            }
             const configOptions = optionsSnapshot.map(option => option.id === 'fast-mode' ? { ...option, currentValue: value } : option);
             process.stdout.write(JSON.stringify({ jsonrpc: '2.0', id: packet.id, result: { configOptions } }) + '\n');
             return false;
@@ -120,10 +139,11 @@ function adapter() {
         const change = packet && !packet.method && pending.get(packet.id);
         if (change) {
             pending.delete(packet.id);
-            if (packet.result) select(change.choice);
+            if (packet.result && !select(change.choice))
+                return JSON.stringify({ jsonrpc: '2.0', id: packet.id, error: speedError });
         }
         if (update(packet?.result) || (packet?.method === 'session/update' && update(packet.params?.update))) return JSON.stringify(packet);
-    }, () => fs.rmSync(directory, { recursive: true, force: true }));
+    }, () => { try { fs.rmSync(directory, { recursive: true, force: true }); } catch { /* Best effort. */ } });
 }
 
 if (args[0] === '--acp') adapter();

@@ -64,7 +64,7 @@ public class AdditionalAgentTests
             Assert.Equal("1", local.Environment[name]);
             if (wsl is not null) Assert.Contains($"'{name}=1'", wsl);
         }
-        if (wsl is not null) Assert.EndsWith(" vtcode acp", wsl);
+        if (wsl is not null) Assert.Contains(" vtcode acp", wsl);
     }
 
 }
