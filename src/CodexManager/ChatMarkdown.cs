@@ -26,7 +26,7 @@ public sealed class ChatMarkdown : MarkdownScrollViewer
     public string Text { get => GetValue(TextProperty); set => SetValue(TextProperty, value); }
     public bool Muted { get; set; }
     public bool SessionNotice { get; init; }
-    private readonly DispatcherTimer renderTimer = new() { Interval = TimeSpan.FromMilliseconds(33) };
+    private readonly DispatcherTimer renderTimer = new(DispatcherPriority.Background);
     private bool attached, pending;
     // The pinned renderer exposes selection only through its document. This
     // assembly is explicitly rooted for AOT along with its reflection templates.
@@ -63,7 +63,10 @@ public sealed class ChatMarkdown : MarkdownScrollViewer
     private void Refresh()
     {
         pending = true;
-        if (attached && !renderTimer.IsEnabled) renderTimer.Start();
+        if (!attached || renderTimer.IsEnabled) return;
+        // Render after input, and rebuild large streaming replies less often.
+        renderTimer.Interval = TimeSpan.FromMilliseconds(Text.Length >= 16_384 ? 100 : 33);
+        renderTimer.Start();
     }
     private void FlushRender()
     {

@@ -45,6 +45,16 @@ public class TranscriptOutlineTests
             Assert.InRange(scroll.Extent.Height, Total * 60 * 0.8, Total * 60 * 1.25);
             Assert.InRange(scroll.Offset.Y, scroll.Extent.Height - scroll.Viewport.Height - 1, scroll.Extent.Height);
 
+            // A streaming row can grow without paging or losing the bottom anchor.
+            var newest = (Control)Assert.Single(list.GetRealizedContainers(), row => row.DataContext is Message { Sequence: Total - 1 });
+            var text = Assert.IsType<TextBlock>(((ContentControl)newest).Presenter!.Child);
+            var beforeGrowth = scroll.Extent.Height;
+            text.Height += 100;
+            window.UpdateLayout();
+            Assert.Equal(beforeGrowth + 100, scroll.Extent.Height);
+            Assert.Empty(requests);
+            Assert.InRange(scroll.Offset.Y, scroll.Extent.Height - scroll.Viewport.Height - 1, scroll.Extent.Height);
+
             // Scrolling up asks for older messages while loaded ones are still on screen.
             for (var step = 0; step < 40 && requests.Count == 0; step++) { scroll.Offset = new Vector(0, scroll.Offset.Y - 150); window.UpdateLayout(); await Task.Delay(10); }
             Assert.Contains(requests, r => !r.Newer && r.Around is null);

@@ -61,21 +61,25 @@ public class VisualPerformanceTests
     }
 
     [Trait("Category", "CI")]
-    [AvaloniaFact]
-    public async Task MarkdownCoalescesStreamingAndRendersLatestTextAfterReattachment()
+    [AvaloniaTheory]
+    [InlineData(0)]
+    [InlineData(16_400)]
+    public async Task MarkdownCoalescesStreamingAndRendersLatestTextAfterReattachment(int streamedPrefixLength)
     {
+        var prefix = new string('x', streamedPrefixLength);
         var markdown = new ChatMarkdown { Text = "Initial" };
         var window = new Window { Width = 400, Height = 200, Content = markdown }; window.Show();
         try
         {
             Assert.Equal("Initial", markdown.Markdown);
-            for (var i = 0; i < 100; i++) markdown.Text = "Update " + i;
+            for (var i = 0; i < 100; i++) markdown.Text = prefix + "Update " + i;
             Assert.Equal("Initial", markdown.Markdown);
-            await Task.Delay(100, TestContext.Current.CancellationToken);
-            Assert.Equal("Update 99", markdown.Markdown);
+            for (var i = 0; i < 50 && markdown.Markdown != markdown.Text; i++)
+                await Task.Delay(20, TestContext.Current.CancellationToken);
+            Assert.Equal(prefix + "Update 99", markdown.Markdown);
             window.Content = null; markdown.Text = "Detached update";
             await Task.Delay(100, TestContext.Current.CancellationToken);
-            Assert.Equal("Update 99", markdown.Markdown);
+            Assert.Equal(prefix + "Update 99", markdown.Markdown);
             window.Content = markdown; window.UpdateLayout(); Assert.Equal("Detached update", markdown.Markdown);
         }
         finally { window.Close(); }

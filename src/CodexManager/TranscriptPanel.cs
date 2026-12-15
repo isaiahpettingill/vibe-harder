@@ -36,6 +36,7 @@ public sealed class TranscriptPanel : VirtualizingPanel, ILogicalScrollable
     private double scale = 1;
     private void UpdateScale() => scale = estimatedTotal > 200 ? Math.Clamp(measuredTotal / estimatedTotal, 0.4, 3) : 1;
     private double above, below;
+    private (TranscriptOutline Outline, int First, int Last, double Width, double Scale, double Before, double After)? unloadedExtent;
     private object?[] previousItems = [];
     private double[] positions = [];
     private bool positionsDirty = true;
@@ -97,15 +98,27 @@ public sealed class TranscriptPanel : VirtualizingPanel, ILogicalScrollable
     private (double Above, double Below) Unloaded()
     {
         if (ItemsControl is not { } owner || GetOutline(owner) is not { } outline || Items.Count == 0) return (0, 0);
-        var loaded = Items.OfType<Message>().Where(m => m.Sequence >= 0).Select(m => m.Sequence).ToArray();
-        if (loaded.Length == 0) return (0, 0);
-        int first = loaded.Min(), last = loaded.Max();
+        var first = int.MaxValue;
+        var last = -1;
+        foreach (var item in Items)
+        {
+            if (item is not Message { Sequence: >= 0 } message) continue;
+            first = Math.Min(first, message.Sequence);
+            last = Math.Max(last, message.Sequence);
+        }
+        if (last < 0) return (0, 0);
+        // Remeasuring a visible row (often each streamed update) only changes
+        // heights inside this range, not the history on either side of it.
+        if (unloadedExtent is { } cached && ReferenceEquals(cached.Outline, outline) && cached.First == first &&
+            cached.Last == last && cached.Width == width && cached.Scale == scale)
+            return (cached.Before, cached.After);
         double before = 0, after = 0;
         foreach (var row in outline.Rows())
         {
             if (row.EndSequence < first) before += RowHeight(row);
             else if (row.StartSequence > last) after += RowHeight(row);
         }
+        unloadedExtent = (outline, first, last, width, scale, before, after);
         return (before, after);
     }
     private double RowHeight((int StartSequence, int EndSequence, OutlineEntry First, int Count) row) =>
@@ -115,6 +128,7 @@ public sealed class TranscriptPanel : VirtualizingPanel, ILogicalScrollable
     {
         var chat = ItemsControl is { } owner ? GetOutline(owner)?.ChatKey : null;
         if (chat != outlineChat) { sequenceHeights.Clear(); outlineChat = chat; }
+        unloadedExtent = null;
         // Keep what is on screen in place; only the scrollbar learns about the rest of the chat.
         var anchor = bottom ? null : CaptureAnchor();
         UpdateScale();
