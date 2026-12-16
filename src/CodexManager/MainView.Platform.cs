@@ -194,7 +194,7 @@ public partial class MainView
         Grid.SetColumnSpan(overlay, 3); Grid.SetRowSpan(overlay, 3); RootPanes.Children.Add(overlay);
         void CloseSettings() { settings.Dispose(); connectionSettings = null; RootPanes.Children.Remove(overlay); BuildWorkspaceTree(); }
         done.Click += (_, _) => CloseSettings();
-        settings.Paired += host => { CloseSettings(); OpenRemoteHost(host); };
+        settings.Paired += host => { CloseSettings(); OpenRemoteHost(host); RefreshMobileShareHosts(); };
         CollapseSidebar();
     }
 
@@ -211,7 +211,7 @@ public partial class MainView
         if (inputTopLevel is not null) inputTopLevel.ScalingChanged -= MobileScalingChanged;
         if (inputTopLevel?.InputPane is { } pane) pane.StateChanged -= InputPaneChanged;
         if (inputTopLevel?.InsetsManager is { } insets) insets.SafeAreaChanged -= SafeAreaChanged;
-        closing = true; saveTimer.Stop(); healthTimer.Stop(); AppTheme.Changed -= UpdateBreakIllustration; discoveryLifetime.Cancel(); connectionSettings?.Dispose(); CloseRemoteView();
+        closing = true; DismissMobileShare(); saveTimer.Stop(); healthTimer.Stop(); AppTheme.Changed -= UpdateBreakIllustration; discoveryLifetime.Cancel(); connectionSettings?.Dispose(); CloseRemoteView();
         DisposePresentationSleep(); store.Dispose();
     }
 

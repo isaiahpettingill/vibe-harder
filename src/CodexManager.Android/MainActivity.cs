@@ -8,8 +8,10 @@ namespace CodexManager.Android;
 
 [Activity(Label = "Vibe Harder", MainLauncher = true, Exported = true, Theme = "@style/VibeHarderTheme",
     ConfigurationChanges = ConfigChanges.Orientation | ConfigChanges.ScreenSize | ConfigChanges.UiMode,
-    WindowSoftInputMode = global::Android.Views.SoftInput.AdjustResize)]
-public sealed class MainActivity : AvaloniaMainActivity, global::Android.Views.ViewTreeObserver.IOnGlobalLayoutListener
+    WindowSoftInputMode = global::Android.Views.SoftInput.AdjustResize, LaunchMode = LaunchMode.SingleTop)]
+[IntentFilter([global::Android.Content.Intent.ActionSend, global::Android.Content.Intent.ActionSendMultiple],
+    Categories = [global::Android.Content.Intent.CategoryDefault], DataMimeType = "*/*")]
+public sealed partial class MainActivity : AvaloniaMainActivity, global::Android.Views.ViewTreeObserver.IOnGlobalLayoutListener
 {
     private bool resumePending;
     private BiometricAppLock? appLock;
@@ -54,7 +56,7 @@ public sealed class MainActivity : AvaloniaMainActivity, global::Android.Views.V
         MobilePush.Current = push;
         // Re-register on every start so the computers always hold the current endpoints.
         push.Refresh();
-        pendingPush = Intent;
+        if (!QueueShare(Intent)) pendingPush = Intent;
         appLock = new BiometricAppLock(this);
         SpeechInput.Current = speech = new AndroidSpeech(this);
         MobileAppSecurity.Current = appLock;
@@ -83,7 +85,7 @@ public sealed class MainActivity : AvaloniaMainActivity, global::Android.Views.V
         var occlusion = keyboardVisible ? Math.Max(0, location[1] + content.Height - visible.Bottom) / density : 0;
         view.UpdateNativeMobileInsets(new Thickness(bars.Left / density, bars.Top / density, bars.Right / density, keyboardVisible ? 0 : bars.Bottom / density), occlusion);
     }
-    internal void OnAppUnlocked() { resumePending = true; UpdateInsets(); ResumeConnection(); notifications?.Activate(Intent); OpenPushedChat(); }
+    internal void OnAppUnlocked() { resumePending = true; UpdateInsets(); ResumeConnection(); if (!IsShare(Intent)) notifications?.Activate(Intent); OpenPushedChat(); DeliverShare(); }
     // A tapped push notification names its computer and chat; open them once the app is unlocked.
     private void OpenPushedChat()
     {
@@ -95,6 +97,7 @@ public sealed class MainActivity : AvaloniaMainActivity, global::Android.Views.V
     protected override void OnNewIntent(global::Android.Content.Intent? intent)
     {
         base.OnNewIntent(intent); Intent = intent;
+        if (QueueShare(intent)) { DeliverShare(); return; }
         if (appLock?.Locked != true) notifications?.Activate(intent);
         pendingPush = intent; OpenPushedChat();
     }
@@ -106,7 +109,7 @@ public sealed class MainActivity : AvaloniaMainActivity, global::Android.Views.V
     }
     protected override void OnPause() { appLock?.Pause(); (Content as MainView)?.SuspendRemotePresentation(); base.OnPause(); }
     protected override void OnStop() { appLock?.Stop(); base.OnStop(); }
-    protected override void OnResume() { base.OnResume(); resumePending = true; appLock?.Resume(); UpdateInsets(); ResumeConnection(); OpenPushedChat(); }
+    protected override void OnResume() { base.OnResume(); resumePending = true; appLock?.Resume(); UpdateInsets(); ResumeConnection(); OpenPushedChat(); DeliverShare(); }
     protected override void OnActivityResult(int requestCode, Result resultCode, global::Android.Content.Intent? data)
     {
         if (requestCode == BiometricAppLock.CredentialRequest) appLock?.CredentialResult(resultCode);
@@ -117,11 +120,12 @@ public sealed class MainActivity : AvaloniaMainActivity, global::Android.Views.V
     public override void OnBackPressed()
     {
         if (appLock?.Locked == true) MoveTaskToBack(true);
-        else base.OnBackPressed();
+        else if ((Content as MainView)?.DismissMobileShare() != true) base.OnBackPressed();
     }
-    public override void OnWindowFocusChanged(bool hasFocus) { base.OnWindowFocusChanged(hasFocus); if (hasFocus) ResumeConnection(); }
+    public override void OnWindowFocusChanged(bool hasFocus) { base.OnWindowFocusChanged(hasFocus); if (hasFocus) { ResumeConnection(); DeliverShare(); } }
     protected override void OnDestroy()
     {
+        shareLifetime.Cancel(); pendingShare?.Dispose(); pendingShare = null;
         appLock?.Dispose();
         terminalKeyboard?.Dispose();
         notifications?.Dispose();

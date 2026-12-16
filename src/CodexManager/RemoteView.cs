@@ -211,7 +211,10 @@ public sealed partial class RemoteView : UserControl, IDisposable
     private string permissionsJson = "";
     private string configJson = "";
     private WrapPanel configs => chatComposer.ConfigOptions;
-    private readonly List<Attachment> attachments = [];
+    private readonly List<Attachment> unassignedAttachments = [];
+    private readonly Dictionary<string, List<Attachment>> draftAttachments = [];
+    private List<Attachment> attachments => chatId is { } id
+        ? draftAttachments.GetValueOrDefault(id) ?? (draftAttachments[id] = []) : unassignedAttachments;
     private JsonArray chatRows = [];
     private bool presentationSleeping;
     private bool connectionSuspended;
@@ -333,12 +336,32 @@ public sealed partial class RemoteView : UserControl, IDisposable
         restoringDraft = true;
         try { composer.Text = ReadDraft(id); }
         finally { restoringDraft = false; }
+        RefreshAttachments();
         chatComposer.RefreshPromptDocuments?.Invoke();
         var owner = chatRows.FirstOrDefault(c => c?["id"]?.GetValue<string>() == id)?["workspaceId"]?.GetValue<string>();
         if (owner is not null) workspaces.SelectedItem = workspaces.Items.OfType<RemoteItem>().FirstOrDefault(w => w.Id == owner);
         if (userInitiated) RememberChat(id);
         ApplyColors(); UpdateEmptyState(); RefreshOutline();
     }
+    private (string Id, DateTimeOffset Until)? sharedChatAwaitingCatalog;
+    internal bool StageMobileShare(string id, MobileShare share)
+    {
+        if (chatId != id) SelectChat(id);
+        if (chatId != id) return false;
+        // The share picker uses a separate connection to create chats. An older
+        // catalog response must not close the newly selected chat before it appears.
+        if (!chatRows.Any(c => c?["id"]?.GetValue<string>() == id))
+            sharedChatAwaitingCatalog = (id, DateTimeOffset.UtcNow.AddSeconds(15));
+        attachments.AddRange(share.Files);
+        if (!string.IsNullOrEmpty(share.Text))
+        {
+            composer.Text = string.IsNullOrEmpty(composer.Text) ? share.Text : composer.Text + "\n\n" + share.Text;
+            composer.CaretIndex = composer.Text.Length;
+        }
+        RefreshAttachments();
+        return true;
+    }
+
     // The whole chat's outline sizes the transcript's scrollbar. Hosts from before outlines return none.
     private async void RefreshOutline()
     {
@@ -877,10 +900,13 @@ public sealed partial class RemoteView : UserControl, IDisposable
             chats.SelectedItem = chats.Items.OfType<RemoteItem>().FirstOrDefault(c => c.Id == selectedId);
         }
         finally { refreshing = false; }
+        if (sharedChatAwaitingCatalog is { } shared && shared.Id == chatId && shared.Until > DateTimeOffset.UtcNow &&
+            !chatRows.Any(c => c?["id"]?.GetValue<string>() == shared.Id)) return;
+        sharedChatAwaitingCatalog = null;
         if (chats.SelectedItem is null)
         {
             if (chatId is not null) SaveCurrentDraft();
-            chatId = null; chatComposer.RefreshPromptDocuments?.Invoke(); busy = false; preparing = false; UpdateSendAction(); UpdateIndicators(null); queuedMessages.Children.Clear(); queueJson = ""; messages.Clear(); configs.Children.Clear(); approvals.Children.Clear();
+            chatId = null; RefreshAttachments(); chatComposer.RefreshPromptDocuments?.Invoke(); busy = false; preparing = false; UpdateSendAction(); UpdateIndicators(null); queuedMessages.Children.Clear(); queueJson = ""; messages.Clear(); configs.Children.Clear(); approvals.Children.Clear();
             optionRows.Children.Clear(); chatComposer.OptionsSummary.IsVisible = false; CloseOptions(); configJson = "";
         }
         UpdateEmptyState();
@@ -939,7 +965,8 @@ public sealed partial class RemoteView : UserControl, IDisposable
     {
         var result = await Call(new() { ["method"] = "delete", ["chatId"] = id }) ?? throw new IOException("Could not delete chat. Reconnect and try again.");
         if (result["deleted"]?.GetValue<bool>() != true) throw new IOException("The host did not confirm deletion.");
-        if (chatId == id) { chatId = null; chatComposer.RefreshPromptDocuments?.Invoke(); UpdateIndicators(null); messages.Clear(); messageRevisions.Clear(); busy = preparing = false; UpdateSendAction(); }
+        draftAttachments.Remove(id);
+        if (chatId == id) { chatId = null; RefreshAttachments(); chatComposer.RefreshPromptDocuments?.Invoke(); UpdateIndicators(null); messages.Clear(); messageRevisions.Clear(); busy = preparing = false; UpdateSendAction(); }
         await RefreshList();
         return result["warning"]?.GetValue<string>();
     }

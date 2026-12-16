@@ -143,13 +143,11 @@ public class MobileChatLayoutTests
         try
         {
             var mobile = Assert.Single(view.GetVisualDescendants().OfType<ChatComposer>());
-            var attachments = (List<Attachment>)typeof(RemoteView).GetField("attachments", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(view)!;
             var pasted = new Attachment("Pasted text 1.txt", "text/plain", "hello", Reference: "[\"hello…\"]");
-            attachments.Add(pasted); mobile.Editor.Text = "see [\"hello…\"]";
-            typeof(RemoteView).GetMethod("RefreshAttachments", BindingFlags.Instance | BindingFlags.NonPublic)!.Invoke(view, []);
+            Assert.True(view.StageMobileShare("chat", new MobileShare("see [\"hello…\"]", [pasted])));
             window.UpdateLayout();
             mobile.AttachmentList.GetVisualDescendants().OfType<IconButton>().Single(b => ReferenceEquals(b.Tag, pasted)).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
-            Assert.Empty(attachments); Assert.Equal("see ", mobile.Editor.Text);
+            Assert.Empty(mobile.AttachmentList.Items); Assert.Equal("see ", mobile.Editor.Text);
         }
         finally { window.Close(); }
     }

@@ -45,6 +45,81 @@ public class MobileStartTests
     }
 
     [Trait("Category", "Integration")]
+    [AvaloniaTheory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ShareStagesContentInTheChosenChatUntilTheUserSendsIt(bool create)
+    {
+        var created = new TaskCompletionSource<JsonObject>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var sent = new TaskCompletionSource<JsonObject>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var (server, host, store) = await Host(request => request["method"]!.GetValue<string>() switch
+        {
+            "list" => new JsonObject
+            {
+                ["workspaces"] = new JsonArray(new JsonObject { ["id"] = "workspace", ["name"] = "Project" }),
+                ["chats"] = new JsonArray(new[] { Row("existing", "workspace", DateTimeOffset.UtcNow), Row("other", "workspace", DateTimeOffset.UtcNow.AddDays(-1)) }
+                    .Concat(created.Task.IsCompleted ? [Row("new", "workspace", DateTimeOffset.UtcNow)] : []).ToArray<JsonNode>()),
+                ["providers"] = new JsonArray(JsonValue.Create("Pi"))
+            },
+            "chat" => Chat(),
+            "create" => Create(request),
+            "send" => Send(request),
+            _ => new JsonObject()
+        });
+        await using var _ = server;
+        RemoteSettings.SaveHosts(store, [host]);
+        JsonObject Create(JsonObject request) { created.TrySetResult(request); return new() { ["id"] = "new" }; }
+        JsonObject Send(JsonObject request) { sent.TrySetResult(request); return new(); }
+        var view = new MainView(store, remoteOnly: true);
+        var window = new Window { Content = view, Width = 400, Height = 800 }; window.Show();
+        try
+        {
+            var bytes = new byte[] { 137, 80, 78, 71, 0, 255 };
+            var share = await MobileShare.Read("https://example.invalid/report", [
+                new("screenshot", "image/png", () => new MemoryStream(bytes)),
+                new("notes.txt", "text/plain", () => new MemoryStream("notes"u8.ToArray()))
+            ], TestContext.Current.CancellationToken);
+            var choosing = view.ShowMobileShare(share);
+            var chat = Named<ComboBox>(view, "ShareChat");
+            await Wait(() => chat.ItemCount >= 3);
+            chat.SelectedIndex = create ? 0 : 1;
+            Named<Button>(view, "ShareOpen").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            await choosing.WaitAsync(TimeSpan.FromSeconds(15), TestContext.Current.CancellationToken);
+            var expectedChat = create ? "new" : "existing";
+            var remote = Assert.Single(view.GetLogicalDescendants().OfType<RemoteView>());
+            Assert.Equal(expectedChat, remote.SelectedChatId);
+            if (create)
+            {
+                Assert.Equal("workspace", (await created.Task)["workspaceId"]!.GetValue<string>());
+                Assert.Equal("Pi", (await created.Task)["provider"]!.GetValue<string>());
+            }
+            else Assert.False(created.Task.IsCompleted);
+            Assert.False(sent.Task.IsCompleted);
+            var composer = Named<ComposerEditor>(view, "RemoteComposer");
+            var attachments = Named<ItemsControl>(view, "RemoteAttachmentList");
+            Assert.Equal(share.Text, composer.Text);
+            Assert.Collection(attachments.Items.OfType<Attachment>(), screenshot =>
+            {
+                Assert.True(screenshot.IsImage);
+                Assert.Equal(bytes, AttachmentFiles.Bytes(screenshot));
+            }, notes => Assert.Equal("notes", notes.Data));
+            remote.SelectChat("other");
+            Assert.Empty(attachments.Items);
+            remote.SelectChat(expectedChat);
+            Assert.Equal(share.Files, attachments.Items.OfType<Attachment>());
+            var send = Named<Button>(view, "RemoteSend");
+            await Wait(() => send.IsEnabled);
+            send.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            var request = await sent.Task.WaitAsync(TimeSpan.FromSeconds(15), TestContext.Current.CancellationToken);
+            Assert.Equal(expectedChat, request["chatId"]!.GetValue<string>());
+            Assert.Equal(share.Text, request["text"]!.GetValue<string>());
+            var delivered = System.Text.Json.JsonSerializer.Deserialize(request["attachments"], StoreJsonContext.Default.AttachmentArray);
+            Assert.Equal(share.Files, delivered!);
+        }
+        finally { window.Close(); view.DisposeMobile(); }
+    }
+
+    [Trait("Category", "Integration")]
     [AvaloniaFact]
     public async Task OpensTheMostRecentChatAndEditsOptionsInADrawer()
     {

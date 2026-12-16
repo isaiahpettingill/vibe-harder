@@ -15,19 +15,21 @@ public static class AttachmentFiles
         // Remember where a file picked on this machine lives, so the agent is given that path.
         return file.TryGetLocalPath() is { } local ? attachment with { SourcePath = new Uri(local).AbsoluteUri } : attachment;
     }
-    public static Task<Attachment> Read(string name, Stream stream, CancellationToken token = default) =>
-        OperatingSystem.IsBrowser() ? ReadCore(name, stream, token) : Task.Run(() => ReadCore(name, stream, token), token);
+    public static Task<Attachment> Read(string name, Stream stream, CancellationToken token = default) => Read(name, stream, MaximumBytes, null, token);
 
-    private static async Task<Attachment> ReadCore(string name, Stream stream, CancellationToken token)
+    internal static Task<Attachment> Read(string name, Stream stream, int limit, string? contentType, CancellationToken token) =>
+        OperatingSystem.IsBrowser() ? ReadCore(name, stream, limit, contentType, token) : Task.Run(() => ReadCore(name, stream, limit, contentType, token), token);
+
+    private static async Task<Attachment> ReadCore(string name, Stream stream, int limit, string? contentType, CancellationToken token)
     {
         token.ThrowIfCancellationRequested();
         var remaining = stream.CanSeek ? Math.Max(0, stream.Length - stream.Position) : 0;
-        if (remaining > MaximumBytes) throw new IOException("Choose a file smaller than 20 MB.");
+        if (remaining > limit) throw new IOException("Choose a file smaller than 20 MB.");
         using var data = new MemoryStream((int)remaining); var buffer = new byte[8192]; int count;
         var sinceYield = 0;
         while ((count = await stream.ReadAsync(buffer, token).ConfigureAwait(false)) > 0)
         {
-            if (data.Length + count > MaximumBytes) throw new IOException("Choose a file smaller than 20 MB.");
+            if (data.Length + count > limit) throw new IOException("Choose a file smaller than 20 MB.");
             data.Write(buffer, 0, count);
             // WASM has no worker threads; give input and rendering a turn between chunks.
             if (OperatingSystem.IsBrowser() && (sinceYield += count) >= 256 * 1024)
@@ -42,7 +44,7 @@ public static class AttachmentFiles
             ".bmp" => "image/bmp",
             ".pdf" => "application/pdf",
             ".zip" => "application/zip",
-            _ => "text/plain"
+            _ => contentType is "image/png" or "image/jpeg" or "image/webp" or "image/gif" or "image/bmp" or "application/pdf" or "application/zip" ? contentType : "text/plain"
         };
         token.ThrowIfCancellationRequested();
         var bytes = data.GetBuffer().AsSpan(0, (int)data.Length);

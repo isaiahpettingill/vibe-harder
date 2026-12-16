@@ -29,6 +29,20 @@ public class MobileInteractionTests
         Assert.Equal(new byte[] { 0 }, AttachmentFiles.Bytes(await AttachmentFiles.Read("tail.bin", large, TestContext.Current.CancellationToken)));
     }
 
+    [Trait("Category", "CI")]
+    [Theory]
+    [InlineData(0, 0, false)]
+    [InlineData(0, 14, true)]
+    [InlineData(AttachmentFiles.MaximumBytes, 5, false)]
+    public async Task ShareRequiresContentAndBoundsTheWholePayload(int fileBytes, int textLength, bool accepted)
+    {
+        var text = new string('x', textLength);
+        IReadOnlyList<MobileSharedFile> files = fileBytes == 0 ? [] : [new("sample.dat", null, () => new MemoryStream(new byte[fileBytes]))];
+        var sharing = MobileShare.Read(text, files, TestContext.Current.CancellationToken);
+        if (accepted) Assert.Equal(text, (await sharing).Text);
+        else await Assert.ThrowsAsync<IOException>(() => sharing);
+    }
+
     [Trait("Category", "Integration")]
     [AvaloniaTheory]
     [InlineData(false, "ask")]
