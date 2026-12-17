@@ -173,12 +173,69 @@ public class CliTests
             var missing = await Run(directory, "show", "nothing-like-this");
             Assert.Equal(1, missing.Code); Assert.Contains("No chat matches", missing.Error);
             Assert.Equal(2, (await Run(directory, "frobnicate")).Code);
+
+            var started = await Run(directory, "--json", "start", "Fixture", "-p", "Codex", "first prompt", "--wait");
+            Assert.True(started.Code == 0, started.Error);
+            var created = JsonNode.Parse(started.Output)!;
+            Assert.NotEqual(chat.Id, created["id"]!.GetValue<string>());
+            Assert.Equal(workspace.Id, created["workspaceId"]!.GetValue<string>());
+            Assert.Equal("Codex", created["provider"]!.GetValue<string>());
+            Assert.Contains(created["messages"]!.AsArray(), m => m?["role"]?.GetValue<string>() == "assistant");
         }
         finally
         {
             stop.Cancel(); await serving;
             foreach (var runtime in runtimes.Values) await runtime.DisposeAsync();
         }
+    }
+
+    [Trait("Category", "Integration")]
+    [AvaloniaTheory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task CommandLineFindsAWorkingChatByProviderIdAndSteersWithoutQueueing(bool supportsSteering)
+    {
+        using var store = new Store(Directory.CreateTempSubdirectory("vh-live-cli-").FullName);
+        var workspace = new Workspace("work", "Live work", store.DirectoryPath);
+        var chat = new Chat { WorkspaceId = workspace.Id, Title = "Active chat" };
+        var idle = new Chat { WorkspaceId = workspace.Id, Title = "Idle chat" };
+        store.Save(workspace); store.Save(chat); store.Save(idle);
+        const string open = "https://github.com/example/project/pull/42";
+        const string merged = "https://github.com/example/project/pull/41";
+        ChatPullRequests.Add(store, chat, open);
+        ChatPullRequests.Add(store, chat, merged);
+        ChatPullRequests.Merged(store, chat, merged);
+        var command = $"node \"{Fixture}\"" + (supportsSteering ? " --steering" : "");
+        await using var runtime = new ChatRuntime(chat, workspace, store, command);
+        using var service = new SessionService(store, [workspace], [chat, idle], (c, _) => ReferenceEquals(c, chat) ? runtime : throw new InvalidOperationException());
+        using var stop = new CancellationTokenSource();
+        var serving = CliPipe.Serve(store.DirectoryPath, request => Dispatcher.UIThread.InvokeAsync(() => service.HandleLocal(request)), stop.Token);
+        try
+        {
+            var prompt = await Run(store.DirectoryPath, "prompt", chat.Id, "hang");
+            Assert.True(prompt.Code == 0, prompt.Error);
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(15));
+            while (!runtime.IsPrompting || !chat.Messages.Any(m => m.Text == "Working")) await Task.Delay(25, timeout.Token);
+            var session = Assert.IsType<string>(chat.SessionId);
+            var listed = await Run(store.DirectoryPath, "--json", "chats", "--running", "-w", workspace.Name);
+            Assert.True(listed.Code == 0, listed.Error);
+            var row = Assert.Single(JsonNode.Parse(listed.Output)!.AsArray())!;
+            Assert.Equal(chat.Id, row["id"]!.GetValue<string>());
+            Assert.Equal(session, row["sessionId"]!.GetValue<string>());
+            Assert.Equal(open, Assert.Single(row["openPullRequests"]!.AsArray())!["url"]!.GetValue<string>());
+            var status = await Run(store.DirectoryPath, "status", session);
+            Assert.True(status.Code == 0, status.Error);
+            Assert.Contains(session, status.Output); Assert.Contains(open, status.Output); Assert.DoesNotContain(merged, status.Output);
+
+            var steer = await Run(store.DirectoryPath, () => Task.FromResult("new direction"), "--json", "steer", session, "-");
+            Assert.Equal(supportsSteering ? 0 : 1, steer.Code);
+            if (supportsSteering) Assert.True(JsonNode.Parse(steer.Output)!.GetValue<bool>());
+            else Assert.Contains("Nothing was queued", steer.Error);
+            Assert.True(runtime.IsPrompting);
+            Assert.Empty(chat.QueuedInputs);
+            Assert.Equal(supportsSteering ? 1 : 0, chat.Messages.Count(m => m.Role == "user" && m.Text == "new direction" && m.Automated));
+        }
+        finally { await runtime.Stop(); stop.Cancel(); await serving; }
     }
 
     [Trait("Category", "Integration")]

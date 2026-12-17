@@ -69,7 +69,9 @@ Folders, chats, selected folder/chat, drafts, attachments, ACP session IDs, and 
 
 ## Command line
 
-`vh` controls chats from a terminal or script: `vh status`, `vh chats`, `vh show CHAT`, `vh send CHAT MESSAGE --wait`, `vh approve CHAT OPTION`, `vh answer CHAT VALUE`, `vh new WORKSPACE MESSAGE`, and `vh stop CHAT`. Commands print the current state and exit; `--wait` checks until the turn finishes and prints the reply. It talks to the app running on this computer through a local, current-user-only pipe, or with `--host NAME` to a computer paired with `vh pair ADDRESS`. See `vh help`.
+`vh` controls chats from a terminal or script: `vh status`, `vh chats`, `vh show CHAT`, `vh send CHAT MESSAGE --wait`, `vh approve CHAT OPTION`, `vh answer CHAT VALUE`, `vh start WORKSPACE [-p PROVIDER] [MESSAGE]` (also `vh new`), and `vh stop CHAT`. Commands print the current state and exit; `--wait` checks until the turn finishes and prints the reply. It talks to the app running on this computer through a local, current-user-only pipe, or with `--host NAME` to a computer paired with `vh pair ADDRESS`. See `vh help`.
+
+`vh chats --running` lists busy chats with their provider session IDs and open pull requests tracked by the host. Use `--json` for `sessionId` and `openPullRequests` fields. Pass either the app chat ID or the full provider session ID to `vh prompt CHAT MESSAGE` (an alias for `send`), or use `vh steer CHAT MESSAGE` to steer a supported running turn without interrupting it. If steering is rejected, nothing is queued. Both commands accept `-` for a message from stdin.
 
 ## Configuration and data
 

@@ -20,16 +20,21 @@ public static class Program
           workspaces                   List workspaces
           workspaces add PATH [--name NAME] [--distro DISTRO]
                                        Open a folder (on the host) as a workspace
-          chats [-w WORKSPACE] [--all] List chats (--all includes archived)
+          chats [-w WORKSPACE] [--all | --running]
+                                       List chats with provider session IDs and open PRs
           show CHAT [-n COUNT] [--full]
                                        Recent messages (default 20; --full includes tool output)
           status CHAT                  State, queue, and pending approvals or questions
-          new WORKSPACE [-p PROVIDER] [MESSAGE...] [--wait]
-                                       Start a chat, optionally with a first message
+          start WORKSPACE [-p PROVIDER] [MESSAGE...] [--wait]
+                                       Start a chat, optionally with a first message (alias: new)
           send CHAT MESSAGE... [--wait] [--timeout SECONDS] [--queue | --now]
                                        Send a message ("-" reads it from stdin). Busy chats queue it.
                                        --wait checks until the turn ends, then prints the reply.
                                        --now interrupts the running turn.
+          prompt CHAT MESSAGE...      Alias for send; accepts the same options
+          steer CHAT MESSAGE... [--wait] [--timeout SECONDS]
+                                       Steer the current turn without stopping it ("-" reads stdin).
+                                       If steering is unavailable, nothing is queued.
           stop CHAT                    Stop the running turn
           wait-for-pr OWNER/REPO PR [--cancel]
                                        From an agent chat, resume it when GitHub checks finish
@@ -47,7 +52,8 @@ public static class Program
                                        Pair with a computer; enter the code it shows
           unpair NAME                  Forget a paired computer
 
-        CHAT accepts an id, an id prefix, or a title. WORKSPACE accepts an id, name, or path.
+        CHAT accepts an app id, app id prefix, provider session id, or title.
+        WORKSPACE accepts an id, name, or path.
         Without --host, commands go to Vibe Harder running on this computer.
         Exit codes: 0 done, 1 error, 2 usage, 3 waiting for your input or timed out.
         """;
@@ -144,15 +150,21 @@ public static class Program
             }
             case "chats":
             {
-                var all = args.Flag("--all"); var filter = args.Option("-w") ?? args.Option("--workspace");
+                var all = args.Flag("--all"); var running = args.Flag("--running"); var filter = args.Option("-w") ?? args.Option("--workspace");
+                if (all && running) throw new UsageException("Choose --all or --running.");
                 var list = await client.List();
                 var workspace = filter is null ? null : Resolve.Workspace(list, filter);
-                var chats = list["chats"]!.AsArray().Where(c => (all || c!["archived"]?.GetValue<bool>() != true) && (workspace is null || c!["workspaceId"]!.GetValue<string>() == workspace["id"]!.GetValue<string>())).ToArray();
-                if (json) return Print(new JsonArray(chats.Select(c => c!.DeepClone()).ToArray()));
+                var chats = list["chats"]!.AsArray().OfType<JsonObject>().Where(c => (all || c["archived"]?.GetValue<bool>() != true)
+                    && (!running || c["busy"]?.GetValue<bool>() == true)
+                    && (workspace is null || c["workspaceId"]!.GetValue<string>() == workspace["id"]!.GetValue<string>())).ToArray();
+                if (json) return Print(new JsonArray(chats.Select(WithOpenPullRequests).ToArray<JsonNode>()));
                 var names = list["workspaces"]!.AsArray().ToDictionary(w => w!["id"]!.GetValue<string>(), w => w!["name"]!.GetValue<string>());
                 foreach (var c in chats)
-                    Console.WriteLine($"{Short(c!["id"])}  {State(c),-11} {c["provider"],-8} {names.GetValueOrDefault(c["workspaceId"]!.GetValue<string>(), "?")} / {c["title"]}");
-                if (chats.Length == 0) Console.WriteLine("No chats.");
+                {
+                    Console.WriteLine($"{Short(c["id"])}  {State(c),-11} {c["provider"],-8} {names.GetValueOrDefault(c["workspaceId"]!.GetValue<string>(), "?")} / {c["title"]}");
+                    PrintChatLinks(c);
+                }
+                if (chats.Length == 0) Console.WriteLine(running ? "No running chats." : "No chats.");
                 return 0;
             }
             case "show":
@@ -164,7 +176,7 @@ public static class Program
                 foreach (var message in chat["messages"]!.AsArray().TakeLast(count)) PrintMessage(message!, full);
                 return 0;
             }
-            case "new":
+            case "new" or "start":
             {
                 var wait = args.Flag("--wait"); var timeout = Seconds(args.Option("--timeout")); var requested = args.Option("-p") ?? args.Option("--provider");
                 var list = await client.List();
@@ -177,16 +189,18 @@ public static class Program
                 if (text.Length == 0) { if (json) return Print(created); Console.WriteLine(id); return 0; }
                 return await Send(client, id, text, "send", wait, timeout, json, -1);
             }
-            case "send":
+            case "send" or "prompt" or "steer":
             {
                 var wait = args.Flag("--wait"); var timeout = Seconds(args.Option("--timeout"));
-                var method = args.Flag("--now") ? "send-now" : args.Flag("--queue") ? "queue" : "send";
+                var now = args.Flag("--now"); var queue = args.Flag("--queue");
+                if ((now && queue) || (command == "steer" && (now || queue))) throw new UsageException("Steering, interrupting and queueing are separate actions.");
+                var method = command == "steer" ? "steer" : now ? "send-now" : queue ? "queue" : "send";
                 var chatName = args.Required("CHAT");
                 var text = MessageText(args.Rest());
                 if (text.Length == 0) throw new UsageException("Enter a message, or - to read it from stdin.");
-                var chat = await client.Chat(chatName);
-                var last = chat["messages"]!.AsArray().Select(m => m!["sequence"]?.GetValue<int>() ?? -1).DefaultIfEmpty(-1).Max();
-                return await Send(client, chat["id"]!.GetValue<string>(), text, method, wait, timeout, json, last);
+                var id = await client.ChatId(chatName);
+                var last = wait ? (await client.ChatById(id))["messages"]!.AsArray().Select(m => m!["sequence"]?.GetValue<int>() ?? -1).DefaultIfEmpty(-1).Max() : -1;
+                return await Send(client, id, text, method, wait, timeout, json, last);
             }
             case "stop":
             {
@@ -204,11 +218,18 @@ public static class Program
     private static async Task<int> Overview(Client client, bool json)
     {
         var list = await client.List();
-        if (json) return Print(list);
-        var chats = list["chats"]!.AsArray().Where(c => c!["archived"]?.GetValue<bool>() != true).ToArray();
+        if (json)
+        {
+            list["chats"] = new JsonArray(list["chats"]!.AsArray().OfType<JsonObject>().Select(WithOpenPullRequests).ToArray<JsonNode>());
+            return Print(list);
+        }
+        var chats = list["chats"]!.AsArray().OfType<JsonObject>().Where(c => c["archived"]?.GetValue<bool>() != true).ToArray();
         Console.WriteLine($"{client.Name}: {list["workspaces"]!.AsArray().Count} workspaces, {chats.Length} chats. Agents: {string.Join(", ", list["providers"]!.AsArray().Select(p => p!.GetValue<string>()))}");
         foreach (var c in chats.Where(c => c!["busy"]?.GetValue<bool>() == true || c["needsPermission"]?.GetValue<bool>() == true || c["queued"]?.GetValue<int>() > 0 || c["interrupted"]?.GetValue<bool>() == true))
-            Console.WriteLine($"  {Short(c!["id"])}  {State(c),-11} {c["title"]}  ({c["status"]})");
+        {
+            Console.WriteLine($"  {Short(c["id"])}  {State(c),-11} {c["title"]}  ({c["status"]})");
+            PrintChatLinks(c, "    ");
+        }
         foreach (var p in list["permissions"]!.AsArray())
             Console.WriteLine($"  Approval needed in {Short(p!["chatId"])} {p["chatTitle"]}: {p["toolCall"]?["title"] ?? "permission request"}  → vh approve {Short(p["chatId"])}");
         foreach (var q in list["elicitations"]!.AsArray())
@@ -219,8 +240,9 @@ public static class Program
     private static async Task<int> ChatStatus(Client client, string name, bool json)
     {
         var chat = await client.Chat(name);
-        if (json) { chat.Remove("messages"); return Print(chat); }
+        if (json) { chat.Remove("messages"); return Print(WithOpenPullRequests(chat)); }
         Header(chat);
+        if (chat["canSteer"]?.GetValue<bool>() == true) Console.WriteLine($"  Live steering: vh steer {Short(chat["id"])} MESSAGE");
         foreach (var q in chat["queue"]!.AsArray()) Console.WriteLine($"  Queued: {OneLine(q!["text"]!.GetValue<string>())}");
         PrintPending(chat);
         if (chat["interrupted"]?.GetValue<bool>() == true) Console.WriteLine("  The last request was interrupted.");
@@ -230,18 +252,22 @@ public static class Program
     private static async Task<int> Send(Client client, string chatId, string text, string method, bool wait, TimeSpan timeout, bool json, int after)
     {
         var sent = await client.Call(new() { ["method"] = method, ["chatId"] = chatId, ["text"] = text, ["automated"] = true });
+        var steering = method == "steer";
+        var shortId = Short(JsonValue.Create(chatId));
+        if (steering && sent?.GetValue<bool>() != true)
+            throw new IOException($"Chat {shortId} did not accept live steering. Nothing was queued. Use vh send {shortId} to send a follow-up.");
         if (!wait)
         {
             if (json) return Print(sent);
-            var queued = sent?["queued"]?.GetValue<int>() > 0 && method != "send-now";
-            Console.WriteLine((queued ? "Queued in " : "Sent to ") + chatId[..8] + ". Check with: vh status " + chatId[..8]);
+            var queued = !steering && sent?["queued"]?.GetValue<int>() > 0 && method != "send-now";
+            Console.WriteLine((steering ? "Steered " : queued ? "Queued in " : "Sent to ") + shortId + ". Check with: vh status " + shortId);
             return 0;
         }
         var deadline = DateTime.UtcNow + timeout;
         while (true)
         {
             await Task.Delay(TimeSpan.FromSeconds(2));
-            var chat = await client.Chat(chatId);
+            var chat = await client.ChatById(chatId);
             var pending = chat["permissions"]!.AsArray().Count + chat["elicitations"]!.AsArray().Count > 0;
             var done = chat["busy"]?.GetValue<bool>() != true && chat["queue"]!.AsArray().Count == 0 && chat["preparing"]?.GetValue<bool>() != true;
             if (done || pending || DateTime.UtcNow > deadline)
@@ -250,7 +276,7 @@ public static class Program
                 if (json) { chat["messages"] = new JsonArray(replies.Select(m => m!.DeepClone()).ToArray()); return Print(chat); }
                 foreach (var message in replies) PrintMessage(message!, full: false);
                 if (pending) { PrintPending(chat); return 3; }
-                if (!done) { Console.Error.WriteLine($"Still working after {timeout.TotalSeconds:0} seconds. Check with: vh status {chatId[..8]}"); return 3; }
+                if (!done) { Console.Error.WriteLine($"Still working after {timeout.TotalSeconds:0} seconds. Check with: vh status {shortId}"); return 3; }
                 return 0;
             }
         }
@@ -359,6 +385,20 @@ public static class Program
     {
         Console.WriteLine($"{chat["title"]}  [{Short(chat["id"])} · {chat["provider"]} · {State(chat)}]");
         if (chat["status"]?.GetValue<string>() is { Length: > 0 } status) Console.WriteLine("  " + status);
+        PrintChatLinks(chat);
+    }
+    private static IEnumerable<JsonObject> OpenPullRequests(JsonObject chat) => (chat["pullRequests"] as JsonArray ?? [])
+        .OfType<JsonObject>().Where(pr => Same(pr["state"], "OPEN") && pr["dismissed"]?.GetValue<bool>() != true);
+    private static JsonObject WithOpenPullRequests(JsonObject chat)
+    {
+        var result = (JsonObject)chat.DeepClone();
+        result["openPullRequests"] = new JsonArray(OpenPullRequests(chat).Select(pr => pr.DeepClone()).ToArray());
+        return result;
+    }
+    private static void PrintChatLinks(JsonObject chat, string indent = "  ")
+    {
+        if (chat["sessionId"]?.GetValue<string>() is { Length: > 0 } id) Console.WriteLine($"{indent}Provider session ID: {id}");
+        foreach (var pr in OpenPullRequests(chat)) Console.WriteLine($"{indent}Open PR: {pr["url"]}");
     }
     private static void PrintPending(JsonObject chat)
     {
@@ -418,12 +458,14 @@ internal sealed class Arguments(string[] args)
 
 internal static class Resolve
 {
-    public static JsonObject Chat(JsonObject list, string name) => One(list["chats"]!.AsArray(), name, c => [c["title"]?.GetValue<string>()], "chat");
+    public static JsonObject Chat(JsonObject list, string name) => One(list["chats"]!.AsArray(), name,
+        c => [c["title"]?.GetValue<string>()], "chat", c => c["sessionId"]?.GetValue<string>());
     public static JsonObject Workspace(JsonObject list, string name) => One(list["workspaces"]!.AsArray(), name, w => [w["name"]?.GetValue<string>(), w["path"]?.GetValue<string>()], "workspace");
-    private static JsonObject One(JsonArray items, string name, Func<JsonObject, string?[]> labels, string kind)
+    private static JsonObject One(JsonArray items, string name, Func<JsonObject, string?[]> labels, string kind, Func<JsonObject, string?>? exactAlias = null)
     {
         var all = items.OfType<JsonObject>().ToArray();
         var matches = all.Where(i => i["id"]!.GetValue<string>() == name).ToArray();
+        if (matches.Length == 0 && exactAlias is not null) matches = all.Where(i => exactAlias(i) == name).ToArray();
         if (matches.Length == 0 && name.Length >= 4) matches = all.Where(i => i["id"]!.GetValue<string>().StartsWith(name, StringComparison.OrdinalIgnoreCase)).ToArray();
         if (matches.Length == 0) matches = all.Where(i => labels(i).Any(l => string.Equals(l, name, StringComparison.OrdinalIgnoreCase))).ToArray();
         if (matches.Length == 0) matches = all.Where(i => labels(i).Any(l => l?.Contains(name, StringComparison.OrdinalIgnoreCase) == true)).ToArray();
@@ -431,7 +473,7 @@ internal static class Resolve
         {
             1 => matches[0],
             0 => throw new IOException($"No {kind} matches \"{name}\"."),
-            _ => throw new IOException($"\"{name}\" matches {matches.Length} {kind}s: " + string.Join(", ", matches.Take(5).Select(m => m["id"]!.GetValue<string>()[..8] + " " + labels(m)[0])) + ". Use the id.")
+            _ => throw new IOException($"\"{name}\" matches {matches.Length} {kind}s: " + string.Join(", ", matches.Take(5).Select(m => m["id"]!.GetValue<string>() + " " + labels(m)[0])) + ". Use the id.")
         };
     }
 }
@@ -457,12 +499,19 @@ internal sealed class Client : IAsyncDisposable
         return remote is null ? await CliPipe.Request(CliPipe.DataDirectory, request, timeout.Token) : await remote.Request(request, timeout.Token);
     }
     public async Task<JsonObject> List() => (await Call(new() { ["method"] = "list" }))!.AsObject();
-    // Reads without activating, so checking a chat never starts or reconnects its agent.
-    public async Task<JsonObject> Chat(string name)
+    public async Task<string> ChatId(string name)
     {
-        var id = name.Length == 32 && name.All(char.IsAsciiHexDigit) ? name : Resolve.Chat(await List(), name)["id"]!.GetValue<string>();
-        return (await Call(new() { ["method"] = "chat", ["chatId"] = id, ["activate"] = false }))!.AsObject();
+        var list = await List();
+        // A full app ID can address a chat even if its workspace is hidden in the catalog.
+        // Check provider IDs first because an adapter can also use 32 hex digits.
+        if (name.Length == 32 && name.All(char.IsAsciiHexDigit) &&
+            !list["chats"]!.AsArray().OfType<JsonObject>().Any(c => c["sessionId"]?.GetValue<string>() == name)) return name;
+        return Resolve.Chat(list, name)["id"]!.GetValue<string>();
     }
+    public async Task<JsonObject> Chat(string name) => await ChatById(await ChatId(name));
+    // Reads without activating, so checking a chat never starts or reconnects its agent.
+    public async Task<JsonObject> ChatById(string id) =>
+        (await Call(new() { ["method"] = "chat", ["chatId"] = id, ["activate"] = false }))!.AsObject();
     public ValueTask DisposeAsync() { remote?.Dispose(); return ValueTask.CompletedTask; }
 }
 
