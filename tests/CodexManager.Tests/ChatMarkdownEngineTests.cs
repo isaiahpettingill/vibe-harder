@@ -32,7 +32,7 @@ public class ChatMarkdownEngineTests
     public void TablesComeFromTheAstAndKeepAlignmentEscapesAndInlineFormatting()
     {
         var document = new ChatMarkdownEngine().TransformElement("| Left | Right |\n| :--- | ---: |\n| **bold** | a\\|b |\n");
-        var table = Assert.IsType<TableBlockElement>(Assert.Single(document.Children));
+        var table = Assert.IsAssignableFrom<TableBlockElement>(Assert.Single(document.Children));
         var cells = Descendants(table).OfType<TableCellElement>().ToArray();
         Assert.Equal(4, cells.Length);
         Assert.Equal(Avalonia.Media.TextAlignment.Left, cells[2].Horizontal);

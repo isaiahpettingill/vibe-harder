@@ -13,6 +13,7 @@ using Avalonia.VisualTree;
 using Avalonia.Threading;
 using AvaloniaEdit;
 using ColorDocument.Avalonia;
+using ColorDocument.Avalonia.DocumentElements;
 using ColorTextBlock.Avalonia;
 using LiveMarkdown.Avalonia;
 using Markdown.Avalonia;
@@ -481,7 +482,7 @@ public sealed class ChatMarkdown : MarkdownScrollViewer
             return text.Length == 0 ? "" : "<pre><code>" + Encode(text) + "</code></pre>";
         }
         var body = string.Concat(element.Children.Select(c => Html(c, selection, selected)));
-        var tag = element.GetType().Name switch { "TableBlockElement" => "table", "TableCellElement" => "td", "ListBlockElement" => "ul", "ListItemElement" => "li", "BlockquoteElement" => "blockquote", _ => "div" };
+        var tag = element is TableBlockElement ? "table" : element.GetType().Name switch { "TableCellElement" => "td", "ListBlockElement" => "ul", "ListItemElement" => "li", "BlockquoteElement" => "blockquote", _ => "div" };
         return body.Length == 0 ? "" : $"<{tag}>{body}</{tag}>";
     }
     private static string Inline(CInline inline, int from, int to, ref int offset)

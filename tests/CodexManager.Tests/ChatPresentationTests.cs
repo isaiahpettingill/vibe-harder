@@ -92,6 +92,33 @@ public class ChatPresentationTests
         finally { window.Close(); }
     }
 
+    [AvaloniaTheory]
+    [InlineData(400, "Name | Score\r\n:--- | ---:\r\n**A** | a\\|b   ")]
+    [InlineData(850, "> | Name | Score |\n> | :--- | ---: |\n> | `A` | [link](https://example.invalid) |")]
+    public async Task EachTableCopiesOnlyItsOriginalMarkdown(int width, string first)
+    {
+        const string second = "| Left | Right |\n| --- | --- |";
+        var view = new ChatMarkdown { Text = "Before the tables.\n\n" + first + "\n\nBetween the tables.\n\n" + second + "\n\nAfter the tables." };
+        var window = new Window { Content = view, Width = width, Height = 520 }; window.Show();
+        try
+        {
+            window.UpdateLayout();
+            var buttons = view.GetVisualDescendants().OfType<IconButton>().Where(b => b.Name == "CopyTable").ToArray();
+            async Task Copy(IconButton button, string expected)
+            {
+                var point = button.TranslatePoint(new Point(button.Bounds.Width / 2, button.Bounds.Height / 2), window)!.Value;
+                window.MouseDown(point, MouseButton.Left); window.MouseUp(point, MouseButton.Left);
+                using var data = await window.Clipboard!.TryGetDataAsync();
+                Assert.Equal(expected, await data!.TryGetTextAsync());
+            }
+            Assert.Equal(2, buttons.Length);
+            await Copy(buttons[0], first);
+            await Copy(buttons[1], second);
+            Assert.Contains("<table>", view.ExportHtml());
+        }
+        finally { window.Close(); }
+    }
+
     [AvaloniaFact]
     public async Task ControlClickActivatesMarkdownLinkWithoutSelectingText()
     {

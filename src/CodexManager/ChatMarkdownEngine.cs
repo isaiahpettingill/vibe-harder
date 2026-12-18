@@ -2,6 +2,7 @@ using System.Text;
 using System.Windows.Input;
 using Avalonia;
 using Avalonia.Controls;
+using Avalonia.Input.Platform;
 using Avalonia.Media;
 using AvaloniaEdit;
 using AvaloniaEdit.Document;
@@ -63,9 +64,9 @@ public sealed class ChatMarkdownEngine : IMarkdownEngine2
     private DocumentElement[] Parse(string text)
     {
         var document = Markdig.Markdown.Parse(text, Pipeline);
-        return Blocks(document).ToArray();
+        return Blocks(document, text).ToArray();
     }
-    private IEnumerable<DocumentElement> Blocks(ContainerBlock blocks)
+    private IEnumerable<DocumentElement> Blocks(ContainerBlock blocks, string markdown)
     {
         foreach (var block in blocks)
         {
@@ -107,14 +108,14 @@ public sealed class ChatMarkdownEngine : IMarkdownEngine2
                     else yield return new CodeElement(language, string.IsNullOrWhiteSpace(language) ? null : Highlighting.Solve(language), text);
                     break;
                 case QuoteBlock quote:
-                    yield return new BlockquoteElement(Blocks(quote).ToArray());
+                    yield return new BlockquoteElement(Blocks(quote, markdown).ToArray());
                     break;
                 case ListBlock list:
                     yield return new ListBlockElement(list.IsOrdered ? TextMarkerStyle.Decimal : TextMarkerStyle.Disc,
-                        list.OfType<ListItemBlock>().Select(item => new ListItemElement(Blocks(item).ToArray())).ToArray());
+                        list.OfType<ListItemBlock>().Select(item => new ListItemElement(Blocks(item, markdown).ToArray())).ToArray());
                     break;
                 case Table table:
-                    yield return RenderTable(table);
+                    yield return RenderTable(table, markdown);
                     break;
                 case ThematicBreakBlock:
                     yield return new UnBlockElement(new Rule(RuleType.Single));
@@ -122,7 +123,7 @@ public sealed class ChatMarkdownEngine : IMarkdownEngine2
                 case LinkReferenceDefinitionGroup:
                     break;
                 case ContainerBlock container:
-                    foreach (var child in Blocks(container)) yield return child;
+                    foreach (var child in Blocks(container, markdown)) yield return child;
                     break;
                 case LeafBlock leaf:
                     yield return TextElement(leaf.Inline is { } inline ? Inlines(inline) : [new CRun { Text = leaf.Lines.ToString() }]);
@@ -130,13 +131,13 @@ public sealed class ChatMarkdownEngine : IMarkdownEngine2
             }
         }
     }
-    private TableBlockElement RenderTable(Table table)
+    private TableBlockElement RenderTable(Table table, string markdown)
     {
         var headers = new List<TableCellElement[]>();
         var rows = new List<TableCellElement[]>();
         foreach (var row in table.OfType<TableRow>())
         {
-            var cells = row.OfType<TableCell>().Select((cell, index) => new TableCellElement(Blocks(cell).ToArray())
+            var cells = row.OfType<TableCell>().Select((cell, index) => new TableCellElement(Blocks(cell, markdown).ToArray())
             {
                 ColSpan = Math.Max(1, cell.ColumnSpan),
                 RowSpan = Math.Max(1, cell.RowSpan),
@@ -151,7 +152,33 @@ public sealed class ChatMarkdownEngine : IMarkdownEngine2
             }).ToArray();
             (row.IsHeader ? headers : rows).Add(cells);
         }
-        return new TableBlockElement(headers.ToArray(), rows.ToArray(), [], true);
+        // A block span can start or end inside a cell. Take complete source
+        // lines so the pipes, alignment markers and escapes copy as written.
+        var start = Math.Clamp(table.Span.Start, 0, markdown.Length);
+        var end = Math.Clamp(Math.Max(table.Span.End, table.LastChild?.Span.End ?? 0) + 1, start, markdown.Length);
+        while (start > 0 && markdown[start - 1] is not ('\r' or '\n')) start--;
+        while (end < markdown.Length && markdown[end] is not ('\r' or '\n')) end++;
+        return new CopyableTable(headers.ToArray(), rows.ToArray(), markdown[start..end]);
+    }
+
+    private sealed class CopyableTable(TableCellElement[][] headers, TableCellElement[][] rows, string source)
+        : TableBlockElement(headers, rows, [], true)
+    {
+        private Control? control;
+        public override Control Control => control ??= Build();
+
+        private Control Build()
+        {
+            var copy = new IconButton { Name = "CopyTable", Label = "Copy table as Markdown", HorizontalAlignment = Avalonia.Layout.HorizontalAlignment.Right };
+            copy.Click += async (_, _) =>
+            {
+                if (TopLevel.GetTopLevel(copy)?.Clipboard is { } clipboard) await clipboard.SetTextAsync(source);
+            };
+            var table = base.Control;
+            var panel = new Grid { RowDefinitions = new("Auto,Auto"), Children = { copy, table } };
+            Grid.SetRow(table, 1);
+            return panel;
+        }
     }
     private CInline[] Inlines(ContainerInline? container, List<(string Url, string Alt)>? images = null, bool insideLink = false)
     {
