@@ -69,6 +69,35 @@ public class ChatPresentationTests
         finally { window.Close(); }
     }
 
+    [AvaloniaFact]
+    public async Task DisplayMathKeepsItsTypesetWidthAndCopiesSourceWhenHighlighted()
+    {
+        var source = "\\[\n" + string.Join(" + ", Enumerable.Repeat("x_i^2", 32)) + "\n\\]";
+        var view = new ChatMarkdown { Text = source };
+        var window = new Window { Content = view, Width = 850, Height = 240 }; window.Show();
+        try
+        {
+            window.UpdateLayout();
+            var scroll = view.GetVisualDescendants().OfType<ScrollViewer>().Single(s => s.Name == "DisplayMath");
+            var naturalWidth = scroll.Extent.Width;
+            window.Width = 285;
+            await Task.Delay(50, TestContext.Current.CancellationToken); window.UpdateLayout();
+            Assert.True(scroll.Viewport.Width < scroll.Extent.Width);
+            Assert.Equal(naturalWidth, scroll.Extent.Width);
+
+            var block = view.GetVisualDescendants().OfType<CTextBlock>().Single();
+            var start = block.TranslatePoint(new Point(1, 4), window)!.Value;
+            var end = block.TranslatePoint(new Point(block.Bounds.Width - 2, 4), window)!.Value;
+            window.MouseDown(start, MouseButton.Left); window.MouseMove(end); window.MouseUp(end, MouseButton.Left);
+            Assert.Equal(source, view.TouchSelection.SelectedText);
+            await view.Copy(true);
+            using var data = await window.Clipboard!.TryGetDataAsync();
+            Assert.NotNull(data);
+            Assert.Equal(source, await data.TryGetTextAsync());
+        }
+        finally { window.Close(); }
+    }
+
     [AvaloniaTheory]
     [InlineData(false)]
     [InlineData(true)]

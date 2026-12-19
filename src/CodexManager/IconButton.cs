@@ -83,6 +83,7 @@ public static class AppIcons
             "edit" => PackIconCodiconsKind.Edit,
             "code" => PackIconCodiconsKind.Code,
             "preview" => PackIconCodiconsKind.Preview,
+            "file-media" => PackIconCodiconsKind.FileMedia,
             "chat" => PackIconCodiconsKind.Comment,
             "pin" => PackIconCodiconsKind.Pin,
             "archive" => PackIconCodiconsKind.Archive,

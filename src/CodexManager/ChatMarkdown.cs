@@ -99,7 +99,7 @@ public sealed class ChatMarkdown : MarkdownScrollViewer
         var placeholders = new List<Border>();
         foreach (var control in this.GetVisualDescendants())
         {
-            if (control is Border { Child: null } placeholder && (placeholder.Classes.Contains("ChatImage") || placeholder.Classes.Contains("MermaidBlock"))) placeholders.Add(placeholder);
+            if (control is Border { Child: null } placeholder && (placeholder.Classes.Contains("ChatImage") || IsDiagram(placeholder))) placeholders.Add(placeholder);
             // Markdown.Avalonia adds scroll viewers after rendering. Let touch
             // panning continue into the transcript when they reach an edge.
             if (control is ScrollViewer scroll) ScrollViewer.SetIsScrollChainingEnabled(scroll, true);
@@ -124,7 +124,7 @@ public sealed class ChatMarkdown : MarkdownScrollViewer
             block.Bind(CTextBlock.ForegroundProperty, this.GetResourceObservable(Muted || SessionNotice ? "AppMuted" : "AppText"));
         }
         foreach (var border in placeholders)
-            if (border.Classes.Contains("MermaidBlock")) ShowDiagram(border); else ShowImage(border);
+            if (IsDiagram(border)) ShowDiagram(border); else ShowImage(border);
         foreach (var border in codeBlocks)
         {
             if (border.Child is not CTextBlock { Tag: ChatMarkdownEngine.CodeElement code } block) continue;
@@ -139,9 +139,11 @@ public sealed class ChatMarkdown : MarkdownScrollViewer
             grid.Children.Add(header); Grid.SetRow(block, 1); grid.Children.Add(block); border.Child = grid;
         }
     }
-    private void ShowDiagram(Border border)
+    private static bool IsDiagram(Border border) => border.Classes.Contains("MermaidBlock") || border.Classes.Contains("PikchrBlock");
+    private static string DiagramLanguage(Border border) => border.Classes.Contains("PikchrBlock") ? "pikchr" : "mermaid";
+
+    private MermaidPresenter Mermaid(string source)
     {
-        var source = border.Tag as string ?? "";
         var presenter = new MermaidPresenter { Text = source, Margin = new Thickness(8) };
         void Use(AvaloniaProperty property, string key) => presenter.Bind(property, this.GetResourceObservable(key));
         Use(MermaidPresenter.FontFamilyProperty, "ChatFont"); Use(MermaidPresenter.NodeLabelFontSizeProperty, "ChatFontSize");
@@ -151,26 +153,71 @@ public sealed class ChatMarkdown : MarkdownScrollViewer
         Use(MermaidPresenter.AccentFillProperty, "AppAccent"); Use(MermaidPresenter.AccentForegroundProperty, "AppOnAccent"); Use(MermaidPresenter.AccentStrokeProperty, "AppAccent");
         Use(MermaidPresenter.LineStrokeProperty, "AppMuted"); Use(MermaidPresenter.ThickLineStrokeProperty, "AppMuted"); Use(MermaidPresenter.DottedLineStrokeProperty, "AppMuted");
         Use(MermaidPresenter.ArrowFillProperty, "AppMuted"); Use(MermaidPresenter.EdgeLabelBackgroundProperty, "AppSurface"); Use(MermaidPresenter.EdgeLabelStrokeProperty, "AppBorder");
+        return presenter;
+    }
+
+    private void ShowDiagram(Border border)
+    {
+        var source = border.Tag as string ?? "";
+        var language = DiagramLanguage(border);
+        var pikchr = language == "pikchr";
+        var dark = ActualThemeVariant == Avalonia.Styling.ThemeVariant.Dark;
+        var rendered = new Lazy<Task<string>>(() => DiagramWork(() => DiagramSvg.Render(language, source, dark)));
+        var preview = new ContentControl { Margin = new Thickness(8), Content = new LoadingSpinner() };
         // Wide diagrams shrink to the transcript width instead of scrolling inside it.
-        var diagram = new Viewbox { Stretch = Stretch.Uniform, StretchDirection = StretchDirection.DownOnly, HorizontalAlignment = HorizontalAlignment.Left, Child = presenter };
+        var diagram = new Viewbox { Stretch = Stretch.Uniform, StretchDirection = StretchDirection.DownOnly, HorizontalAlignment = HorizontalAlignment.Left, Child = pikchr ? preview : Mermaid(source) };
         var code = new SelectableTextBlock { Text = source, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(8), IsVisible = false };
         code.Bind(TextBlock.FontFamilyProperty, this.GetResourceObservable("CodeFont"));
         code.Bind(TextBlock.FontSizeProperty, this.GetResourceObservable(Muted ? "ToolFontSize" : "CodeFontSize"));
-        var toggle = new IconButton { Name = "MermaidSource", Label = "Show source", Icon = "code" };
+        var toggle = new IconButton { Name = pikchr ? "PikchrSource" : "MermaidSource", Label = "Show source", Icon = "code" };
         toggle.Click += (_, _) =>
         {
             code.IsVisible = !code.IsVisible; diagram.IsVisible = !code.IsVisible;
             toggle.Label = code.IsVisible ? "Show diagram" : "Show source"; toggle.Icon = code.IsVisible ? "preview" : "code";
         };
-        var copy = new IconButton { Name = "CopyCode", Label = "Copy code" };
+        var copy = new IconButton { Name = "CopyDiagramSource", Label = "Copy diagram source" };
         copy.Click += async (_, _) => { if (TopLevel.GetTopLevel(this)?.Clipboard is { } clipboard) await clipboard.SetTextAsync(source); };
-        var header = new Grid { ColumnDefinitions = new("*,Auto,Auto") };
-        header.Children.Add(new TextBlock { Text = "mermaid", Margin = new Thickness(8, 4), FontSize = 11 });
+        var copySvg = new IconButton { Name = "CopyDiagramSvg", Label = "Copy diagram as SVG", Icon = "file-media" };
+        copySvg.Click += async (_, _) =>
+        {
+            if (TopLevel.GetTopLevel(this)?.Clipboard is not { } clipboard) return;
+            copySvg.IsEnabled = false;
+            try { await RichClipboard.SetSvg(clipboard, await rendered.Value); }
+            catch (Exception error) when (!AppDiagnostics.IsUnrecoverable(error))
+            {
+                if (TopLevel.GetTopLevel(copySvg) is not null)
+                    new Flyout { Content = new TextBlock { Text = "Could not copy SVG: " + error.Message, TextWrapping = TextWrapping.Wrap, MaxWidth = 300 } }.ShowAt(copySvg);
+            }
+            finally { copySvg.IsEnabled = true; }
+        };
+        var header = new Grid { ColumnDefinitions = new("*,Auto,Auto,Auto") };
+        header.Children.Add(new TextBlock { Text = language, Margin = new Thickness(8, 4), FontSize = 11 });
         Grid.SetColumn(toggle, 1); header.Children.Add(toggle); Grid.SetColumn(copy, 2); header.Children.Add(copy);
+        Grid.SetColumn(copySvg, 3); header.Children.Add(copySvg);
         var grid = new Grid { RowDefinitions = new("Auto,Auto,Auto") };
         grid.Children.Add(header); Grid.SetRow(diagram, 1); grid.Children.Add(diagram); Grid.SetRow(code, 2); grid.Children.Add(code);
         border.Bind(Border.BackgroundProperty, this.GetResourceObservable("AppSurface"));
         border.Child = grid;
+        if (pikchr) _ = LoadPreview();
+        async Task LoadPreview()
+        {
+            try
+            {
+                var svg = await rendered.Value;
+                var image = await DiagramWork(() => DiagramSvg.Preview(svg));
+                preview.Content = new Image { Source = image, Width = image.Size.Width / 2, Stretch = Stretch.Uniform };
+            }
+            catch (Exception error) when (!AppDiagnostics.IsUnrecoverable(error))
+            {
+                preview.Content = new TextBlock { Text = "Pikchr: " + error.Message, TextWrapping = TextWrapping.Wrap, MaxWidth = 300 };
+            }
+        }
+    }
+    private static async Task<T> DiagramWork<T>(Func<T> action)
+    {
+        if (!OperatingSystem.IsBrowser()) return await Task.Run(action);
+        await Task.Yield();
+        return action();
     }
     private async void ShowImage(Border border)
     {
@@ -380,7 +427,7 @@ public sealed class ChatMarkdown : MarkdownScrollViewer
         if (!selection) { await clipboard.SetTextAsync(Text); return; }
         if (Document is not { } document) return;
         var selected = SelectedText();
-        var plainSelection = this.GetVisualDescendants().OfType<SelectableTextBlock>().FirstOrDefault(b => !string.IsNullOrEmpty(b.SelectedText));
+        var plainSelection = this.GetVisualDescendants().OfType<SelectableTextBlock>().FirstOrDefault(b => b.IsEffectivelyVisible && !string.IsNullOrEmpty(b.SelectedText));
         if (plainSelection is not null)
         { selected = plainSelection.SelectedText; await RichClipboard.Set(clipboard, selected, "<pre><code>" + Encode(selected) + "</code></pre>"); return; }
         if (string.IsNullOrEmpty(selected)) return;
@@ -474,8 +521,8 @@ public sealed class ChatMarkdown : MarkdownScrollViewer
         }
         if (element.Control is Border { Tag: ChatImage image })
             return !selection || selected.Contains(image.Url, StringComparison.Ordinal) ? (ChatImages.IsWeb(image.Url) ? $"<img src=\"{Encode(image.Url)}\" alt=\"{Encode(image.Alt)}\">" : "<p>" + Encode(image.Alt.Length > 0 ? image.Alt : image.Url) + "</p>") : "";
-        if (element.Control is Border { Tag: string diagram } mermaid && mermaid.Classes.Contains("MermaidBlock"))
-            return !selection || selected.Contains(diagram, StringComparison.Ordinal) ? "<pre><code class=\"language-mermaid\">" + Encode(diagram) + "</code></pre>" : "";
+        if (element.Control is Border { Tag: string diagram } border && IsDiagram(border))
+            return !selection || selected.Contains(diagram, StringComparison.Ordinal) ? $"<pre><code class=\"language-{DiagramLanguage(border)}\">{Encode(diagram)}</code></pre>" : "";
         if (element is ChatMarkdownEngine.CodeElement code)
         {
             var text = selection ? code.Block.GetSelectedText() : code.Text;
@@ -512,6 +559,14 @@ public static class RichClipboard
     {
         var item = new DataTransferItem(); item.Set(DataFormat.Text, text);
         item.Set(DataFormat.CreateBytesPlatformFormat(OperatingSystem.IsWindows() ? "HTML Format" : OperatingSystem.IsMacOS() ? "public.html" : "text/html"), Encoding.UTF8.GetBytes(OperatingSystem.IsWindows() ? WindowsHtml(html) : html));
+        var data = new DataTransfer(); data.Add(item); return clipboard.SetDataAsync(data);
+    }
+    internal static Task SetSvg(Avalonia.Input.Platform.IClipboard clipboard, string svg)
+    {
+        // Browser clipboard permissions commonly allow text but not a custom SVG format.
+        if (OperatingSystem.IsBrowser()) return clipboard.SetTextAsync(svg);
+        var item = new DataTransferItem(); item.Set(DataFormat.Text, svg);
+        item.Set(DataFormat.CreateBytesPlatformFormat(OperatingSystem.IsMacOS() ? "public.svg-image" : "image/svg+xml"), Encoding.UTF8.GetBytes(svg));
         var data = new DataTransfer(); data.Add(item); return clipboard.SetDataAsync(data);
     }
     public static string WindowsHtml(string fragment)

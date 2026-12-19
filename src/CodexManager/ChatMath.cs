@@ -22,9 +22,20 @@ internal static class ChatMath
         if (string.IsNullOrWhiteSpace(latex) || latex.Length > MaxFormulaLength || latex.Count(c => c is '\\' or '{' or '^' or '_') > 128)
             return new CRun { Text = source };
         var painter = new ChatMathPainter { LineStyle = display ? LineStyle.Display : LineStyle.Text, LaTeX = MathEnvironments.Normalize(latex) };
-        return painter.ErrorMessage is null
-            ? new FormulaInline(new FormulaView(painter, latex), source)
-            : new CRun { Text = source };
+        if (painter.ErrorMessage is not null) return new CRun { Text = source };
+        var view = new FormulaView(painter, latex, fitWidth: !display);
+        if (!display) return new FormulaInline(view, source);
+        // Display math retains its typeset size. Only the viewport changes when
+        // the window narrows; long equations can still be read by scrolling.
+        var scroll = new ScrollViewer
+        {
+            Name = "DisplayMath", AllowAutoHide = false, Content = new Border { Child = view, Background = Brushes.Transparent },
+            HorizontalScrollBarVisibility = Avalonia.Controls.Primitives.ScrollBarVisibility.Auto,
+            VerticalScrollBarVisibility = Avalonia.Controls.Primitives.ScrollBarVisibility.Disabled
+        };
+        ScrollViewer.SetIsScrollChainingEnabled(scroll, true);
+        Avalonia.Automation.AutomationProperties.SetName(scroll, latex);
+        return new FormulaInline(scroll, source);
     }
 
     internal sealed class FormulaInline(Control view, string source) : CInlineUIContainer(view)
@@ -77,6 +88,7 @@ internal static class ChatMath
         private static readonly StyledProperty<double> FormulaFontSizeProperty = AvaloniaProperty.Register<FormulaView, double>("FormulaFontSize", 14);
         private static readonly StyledProperty<IBrush?> FormulaForegroundProperty = AvaloniaProperty.Register<FormulaView, IBrush?>("FormulaForeground");
         private readonly ChatMathPainter painter;
+        private readonly bool fitWidth;
         private Size naturalSize;
 
         static FormulaView()
@@ -85,9 +97,10 @@ internal static class ChatMath
             AffectsRender<FormulaView>(FormulaForegroundProperty);
         }
 
-        internal FormulaView(ChatMathPainter painter, string latex)
+        internal FormulaView(ChatMathPainter painter, string latex, bool fitWidth)
         {
             this.painter = painter;
+            this.fitWidth = fitWidth;
             IsHitTestVisible = false;
             Avalonia.Automation.AutomationProperties.SetName(this, latex);
             this.Bind(FormulaFontSizeProperty, this.GetResourceObservable("ChatFontSize"));
@@ -103,7 +116,7 @@ internal static class ChatMath
             return new Size(naturalSize.Width * scale, naturalSize.Height * scale);
         }
 
-        private double ScaleFor(double width) => naturalSize.Width > width ? width / naturalSize.Width : 1;
+        private double ScaleFor(double width) => fitWidth && naturalSize.Width > width ? width / naturalSize.Width : 1;
 
         public override void Render(DrawingContext context)
         {

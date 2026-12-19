@@ -104,7 +104,8 @@ public sealed class ChatMarkdownEngine : IMarkdownEngine2
                     var language = (code as FencedCodeBlock)?.Info ?? "";
                     var text = code.Lines.ToString();
                     // An unclosed fence is still streaming; show its source until the diagram is complete.
-                    if (code is FencedCodeBlock { ClosingFencedCharCount: > 0 } && language.Equals("mermaid", StringComparison.OrdinalIgnoreCase)) yield return new MermaidElement(text);
+                    if (code is FencedCodeBlock { ClosingFencedCharCount: > 0 } && language.ToLowerInvariant() is "mermaid" or "pikchr")
+                        yield return new DiagramElement(language.ToLowerInvariant(), text);
                     else yield return new CodeElement(language, string.IsNullOrWhiteSpace(language) ? null : Highlighting.Solve(language), text);
                     break;
                 case QuoteBlock quote:
@@ -295,14 +296,14 @@ public sealed class ChatMarkdownEngine : IMarkdownEngine2
         public override void UnSelect() => Helper?.Unregister(Control);
         public override void ConstructSelectedText(StringBuilder builder) => builder.Append("![").Append(alt).Append("](").Append(url).Append(')');
     }
-    private sealed class MermaidElement(string text) : DocumentElement
+    private sealed class DiagramElement(string language, string text) : DocumentElement
     {
-        private readonly Lazy<Control> control = new(() => new Border { Classes = { "CodeBlock", "MermaidBlock" }, Tag = text });
+        private readonly Lazy<Control> control = new(() => new Border { Classes = { "CodeBlock", language == "pikchr" ? "PikchrBlock" : "MermaidBlock" }, Tag = text });
         public override Control Control => control.Value;
         public override IEnumerable<DocumentElement> Children => [];
         public override void Select(Point from, Point to) => Helper?.Register(Control);
         public override void UnSelect() => Helper?.Unregister(Control);
-        public override void ConstructSelectedText(StringBuilder builder) => builder.Append("```mermaid\n").Append(text).Append("\n```");
+        public override void ConstructSelectedText(StringBuilder builder) => builder.Append("```").Append(language).Append('\n').Append(text).Append("\n```");
     }
 
     // Code is text in the document like any other, so it selects and copies with the message

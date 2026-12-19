@@ -1,4 +1,10 @@
+using Avalonia;
+using Avalonia.Controls;
 using Avalonia.Headless.XUnit;
+using Avalonia.Input;
+using Avalonia.Input.Platform;
+using Avalonia.Interactivity;
+using Avalonia.VisualTree;
 using ColorDocument.Avalonia.DocumentElements;
 using ColorTextBlock.Avalonia;
 
@@ -18,6 +24,40 @@ public class ChatMediaTests
         await Assert.ThrowsAsync<IOException>(() => first);
         await Assert.ThrowsAsync<IOException>(() => second);
         Assert.NotSame(first, second);
+    }
+
+    [AvaloniaTheory]
+    [InlineData("mermaid", "graph TD\n  A[First] --> B[Second]")]
+    [InlineData("pikchr", "box \"First\"\narrow\nbox \"Second\"")]
+    public async Task DiagramCopiesItsSourceAndAnSvg(string language, string source)
+    {
+        var view = new ChatMarkdown { Text = $"```{language}\n{source}\n```" };
+        var window = new Window { Content = view, Width = 360, Height = 460 }; window.Show();
+        try
+        {
+            window.UpdateLayout();
+            var copySource = view.GetVisualDescendants().OfType<IconButton>().Single(b => b.Name == "CopyDiagramSource");
+            copySource.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            using (var data = await window.Clipboard!.TryGetDataAsync()) Assert.Equal(source, await data!.TryGetTextAsync());
+            var copySvg = view.GetVisualDescendants().OfType<IconButton>().Single(b => b.Name == "CopyDiagramSvg");
+            copySvg.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+            while (!copySvg.IsEnabled) await Task.Delay(20, timeout.Token);
+            using var copied = await window.Clipboard!.TryGetDataAsync();
+            var svg = System.Xml.Linq.XElement.Parse((await copied!.TryGetTextAsync())!);
+            Assert.Equal("svg", svg.Name.LocalName);
+            Assert.Contains("First", svg.Value); Assert.Contains("Second", svg.Value);
+            if (language == "pikchr")
+            {
+                while (!view.GetVisualDescendants().OfType<Image>().Any(image => image.Source is not null))
+                    await Task.Delay(20, timeout.Token);
+            }
+            view.SelectionDocument!.Select(default, new Point(double.PositiveInfinity, double.PositiveInfinity));
+            await view.Copy(true);
+            using var selection = await window.Clipboard.TryGetDataAsync();
+            Assert.Equal($"```{language}\n{source}\n```", await selection!.TryGetTextAsync());
+        }
+        finally { window.Close(); }
     }
 
     [Trait("Category", "CI")]
