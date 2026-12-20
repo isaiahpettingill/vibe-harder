@@ -46,7 +46,7 @@ public class ViewMemoryTests
     [AvaloniaFact]
     public async Task CollapsedOutputReleasesRendererAndClosedViewIsCollectible()
     {
-        var message = new Message { Role = "tool", Text = "```sh\n" + new string('x', 10000) + "\n```" };
+        var message = new Message { Role = "tool", Text = "Run command\n\n*completed*\n\n```sh\necho results\n```\n\n" + new string('x', 10000) };
         var weak = Exercise(message);
         await Task.Delay(150); // Drain renderer decoration callbacks.
         for (var i = 0; i < 3 && weak.IsAlive; i++)

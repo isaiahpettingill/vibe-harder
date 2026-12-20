@@ -27,6 +27,8 @@ public sealed class MessageView : UserControl
     private const int ContentChunk = 16 * 1024;
     private const int LargeCommand = 2 * 1024;
     private const int LargeMessage = 32 * 1024;
+    private const int ActionMarkdownLimit = 8 * 1024;
+    private const int LinesPerChunk = 200;
     private readonly StackPanel largeTextPanel = new() { Spacing = 4 };
     private readonly Grid largeTextHeader = new() { ColumnDefinitions = new("*,Auto") };
     private readonly Button largeTextToggle = new() { Name = "ToggleLargeMessage", HorizontalAlignment = HorizontalAlignment.Stretch, HorizontalContentAlignment = HorizontalAlignment.Left };
@@ -143,14 +145,26 @@ public sealed class MessageView : UserControl
     protected override void OnAttachedToVisualTree(VisualTreeAttachmentEventArgs e)
     { base.OnAttachedToVisualTree(e); attached = true; timestampViews.Add(this); timestampTimer.Start(); if (Message is not null) Message.PropertyChanged += MessageChanged; Refresh(); }
     protected override void OnDetachedFromVisualTree(VisualTreeAttachmentEventArgs e)
-    { attached = false; timestampViews.Remove(this); if (timestampViews.Count == 0) timestampTimer.Stop(); details.Content = null; toolBody.Content = null; commandText.Text = outputText.Text = largeText.Text = ""; body = null; if (Message is not null) Message.PropertyChanged -= MessageChanged; base.OnDetachedFromVisualTree(e); }
+    { attached = false; timestampViews.Remove(this); if (timestampViews.Count == 0) timestampTimer.Stop(); details.Content = null; toolBody.Content = null; commandText.Text = outputText.Text = largeText.Text = ""; body = null; subagentView = null; legacyText = null; legacySubagent = null; if (Message is not null) Message.PropertyChanged -= MessageChanged; base.OnDetachedFromVisualTree(e); }
     private void UpdateTimestamp()
     {
         timestamp.Text = Message?.Timestamp is { } time ? MessageTime.Format(time, DateTimeOffset.UtcNow) : "";
         timestamp.IsVisible = Message?.Timestamp is not null;
     }
     private void MessageChanged(object? sender, System.ComponentModel.PropertyChangedEventArgs e) => Refresh();
-    public void Collapse() { if (IsOutput) { expanded = false; if (Message is not null) Message.OutputExpanded = false; subagentView?.Collapse(); Refresh(); } }
+    internal static void ResetActionExpansion(Message message)
+    {
+        message.OutputExpanded = message.ToolOutputExpanded = message.ToolCommandExpanded = message.LargeTextExpanded = false;
+    }
+    public void Collapse() => CollapseOutput(refresh: true);
+    internal void CollapseOutput(bool refresh)
+    {
+        if (!IsOutput || Message is not { } message) return;
+        ResetActionExpansion(message);
+        expanded = false;
+        commandVisible = outputVisible = largeVisible = ContentChunk;
+        if (refresh) { subagentView?.Collapse(); Refresh(); }
+    }
     public void Expand() { if (IsOutput) { expanded = true; if (Message is not null) Message.OutputExpanded = true; Refresh(); } }
     private void Refresh()
     {
@@ -183,8 +197,9 @@ public sealed class MessageView : UserControl
         history.IsVisible = !legacyResume && !this.GetVisualAncestors().Any(v => v is SubagentView or SubagentInspector) && Message?.Role is "user" or "assistant" or "tool";
         title.Foreground = this.TryFindResource(IsOutput ? "AppMuted" : "AppAccent", out var brush) ? brush as IBrush : null;
         var text = Message?.Text ?? "";
-        var end = text.IndexOf('\n');
-        var preview = text[..Math.Min(101, end < 0 ? text.Length : end)];
+        var first = text.AsSpan(0, Math.Min(101, text.Length));
+        var end = first.IndexOf('\n');
+        var preview = (end < 0 ? first : first[..end]).ToString();
         if (preview.Length > 100) preview = preview[..100] + "…";
         title.Text = IsOutput ? (expanded ? "▾ " : "▸ ") + (Message?.Role == "plan" ? "Plan" : Message?.Role == "thought" ? "Thinking" : preview.Length > 0 ? preview : "Tool output") : legacyResume ? "SESSION" : Message?.Label;
         if (Message?.Role == "assistant" && this.GetVisualAncestors().Any(v => v is SubagentView)) title.Text = "SUBAGENT";
@@ -193,21 +208,26 @@ public sealed class MessageView : UserControl
         details.MaxHeight = IsOutput || text.Length > LargeMessage ? 420 : double.PositiveInfinity;
         if (details.IsVisible && attached)
         {
-            if (Message?.Role != "tool" && text.Length > LargeMessage)
+            var tool = Message?.Role == "tool";
+            var sections = tool ? ToolMessageContent.Locate(text) : default;
+            var largeCommand = tool && sections.HasCommand && sections.CommandEnd - sections.CommandStart > LargeCommand;
+            var summaryLength = largeCommand ? sections.CommandStart - 2 : tool ? sections.SummaryEnd : text.Length;
+            if ((!IsOutput && text.Length > LargeMessage) || (IsOutput && BoundedLength(text.AsSpan(0, summaryLength), ActionMarkdownLimit) < summaryLength))
             {
                 toolBody.Content = null; body = null; commandText.Text = outputText.Text = "";
                 details.Content = largeTextPanel;
+                largeTextToggle.IsVisible = !IsOutput;
                 largeTextToggle.Content = Message?.LargeTextExpanded == true ? "▾ Long message" : "▸ Long message";
-                largeText.IsVisible = Message?.LargeTextExpanded == true;
-                largeText.Text = largeText.IsVisible ? text[..Math.Min(largeVisible, text.Length)] : "";
-                moreLargeText.IsVisible = largeText.IsVisible && largeVisible < text.Length;
+                largeText.IsVisible = IsOutput || Message?.LargeTextExpanded == true;
+                var shown = IsOutput ? BoundedLength(text, largeVisible) : Math.Min(largeVisible, text.Length);
+                largeText.Text = largeText.IsVisible ? text[..shown] : "";
+                moreLargeText.IsVisible = largeText.IsVisible && shown < text.Length;
                 return;
             }
             largeText.Text = "";
-            if (body is null || body.SessionNotice != sessionNotice || body.Muted != IsOutput) body = new ChatMarkdown { Muted = IsOutput, SessionNotice = sessionNotice };
-            var sections = Message?.Role == "tool" ? ToolMessageContent.Locate(text) : default;
-            var largeCommand = Message?.Role == "tool" && sections.HasCommand && sections.CommandEnd - sections.CommandStart > LargeCommand;
-            body.Text = legacyResume ? "Chat auto-resumed after unexpected restart" : largeCommand ? text[..(sections.CommandStart - 2)] : Message?.Role == "tool" ? text[..sections.SummaryEnd] : text;
+            if (body is null || body.SessionNotice != sessionNotice || body.Muted != IsOutput || body.RenderMath == tool)
+                body = new ChatMarkdown { Muted = IsOutput, SessionNotice = sessionNotice, RenderMath = !tool };
+            body.Text = legacyResume ? "Chat auto-resumed after unexpected restart" : text[..summaryLength];
             if (Message?.Role == "tool")
             {
                 if (details.Content == body) details.Content = null;
@@ -216,22 +236,33 @@ public sealed class MessageView : UserControl
                 commandFrame.IsVisible = largeCommand && Message.ToolCommandExpanded;
                 commandToggle.Content = Message.ToolCommandExpanded ? "▾ Command contents" : "▸ Command contents";
                 var commandLength = sections.CommandEnd - sections.CommandStart;
-                commandText.Text = commandFrame.IsVisible ? text.Substring(sections.CommandStart, Math.Min(commandVisible, commandLength)) : "";
-                moreCommand.IsVisible = commandFrame.IsVisible && commandVisible < commandLength;
+                var shownCommand = commandFrame.IsVisible ? BoundedLength(text.AsSpan(sections.CommandStart, commandLength), commandVisible) : 0;
+                commandText.Text = shownCommand > 0 ? text.Substring(sections.CommandStart, shownCommand) : "";
+                moreCommand.IsVisible = commandFrame.IsVisible && shownCommand < commandLength;
                 var outputLength = text.Length - sections.OutputStart;
                 outputHeader.IsVisible = outputLength > 0;
                 outputFrame.IsVisible = outputLength > 0 && Message.ToolOutputExpanded;
-                outputText.Text = outputFrame.IsVisible ? text.Substring(sections.OutputStart, Math.Min(outputVisible, outputLength)) : "";
-                moreOutput.IsVisible = outputFrame.IsVisible && outputVisible < outputLength;
-                var first = text.AsSpan(sections.OutputStart, Math.Min(outputLength, 80));
-                var lineEnd = first.IndexOf('\n');
-                var lineLength = lineEnd < 0 ? first.Length : lineEnd;
-                var firstLine = first[..lineLength].Trim().ToString();
+                var shownOutput = outputFrame.IsVisible ? BoundedLength(text.AsSpan(sections.OutputStart, outputLength), outputVisible) : 0;
+                outputText.Text = shownOutput > 0 ? text.Substring(sections.OutputStart, shownOutput) : "";
+                moreOutput.IsVisible = outputFrame.IsVisible && shownOutput < outputLength;
+                var outputPreview = text.AsSpan(sections.OutputStart, Math.Min(outputLength, 80));
+                var lineEnd = outputPreview.IndexOf('\n');
+                var lineLength = lineEnd < 0 ? outputPreview.Length : lineEnd;
+                var firstLine = outputPreview[..lineLength].Trim().ToString();
                 if (outputLength > 80 && lineEnd < 0) firstLine += "…";
                 outputLabel.Text = (Message.ToolOutputExpanded ? "▾ Output" : "▸ Output") + (firstLine.Length > 0 ? " · " + firstLine : "");
             }
             else { toolBody.Content = null; details.Content = body; commandHeader.IsVisible = commandFrame.IsVisible = moreCommand.IsVisible = false; outputHeader.IsVisible = outputFrame.IsVisible = moreOutput.IsVisible = false; commandText.Text = outputText.Text = ""; }
         }
         else { details.Content = null; toolBody.Content = null; commandText.Text = outputText.Text = largeText.Text = ""; body = null; }
+    }
+
+    private static int BoundedLength(ReadOnlySpan<char> text, int limit)
+    {
+        var count = Math.Min(text.Length, limit);
+        var lines = LinesPerChunk * Math.Max(1, limit / ContentChunk);
+        for (var i = 0; i < count; i++)
+            if (text[i] == '\n' && --lines == 0) return i + 1;
+        return count < text.Length && count > 0 && char.IsHighSurrogate(text[count - 1]) ? count - 1 : count;
     }
 }

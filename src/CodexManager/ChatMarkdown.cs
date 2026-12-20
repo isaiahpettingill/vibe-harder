@@ -26,6 +26,7 @@ public sealed class ChatMarkdown : MarkdownScrollViewer
     public static readonly StyledProperty<string> TextProperty = AvaloniaProperty.Register<ChatMarkdown, string>(nameof(Text), "");
     public string Text { get => GetValue(TextProperty); set => SetValue(TextProperty, value); }
     public bool Muted { get; set; }
+    public bool RenderMath { get; init; } = true;
     public bool SessionNotice { get; init; }
     private readonly DispatcherTimer renderTimer = new(DispatcherPriority.Background);
     private bool attached, pending;
@@ -74,8 +75,11 @@ public sealed class ChatMarkdown : MarkdownScrollViewer
         renderTimer.Stop();
         if (!attached || !pending) return;
         if (Engine is ChatMarkdownEngine engine)
+        {
+            engine.MathEnabled = RenderMath;
             engine.LinkAgentRules = !this.GetVisualAncestors().OfType<RemoteView>().Any() &&
                 this.GetVisualAncestors().OfType<MainView>().FirstOrDefault()?.AgentRuleEditingEnabled == true;
+        }
         pending = false; touchSelection.Clear(); Markdown = Text; ScheduleDecoration();
     }
     internal void RefreshRuleLinks()

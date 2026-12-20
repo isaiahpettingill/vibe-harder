@@ -16,7 +16,7 @@ public sealed class SubagentView : StackPanel
     private readonly StackPanel detail = new() { Spacing = 8, Margin = new Thickness(16, 4, 0, 4) };
     private readonly Dictionary<string, (Message Message, MessageView View)> activity = [];
     private readonly Message prompt = new() { Role = "tool", Text = "Task" };
-    private readonly ChatMarkdown output = new();
+    private readonly ChatMarkdown output = new() { RenderMath = false };
     private readonly StackPanel steps = new() { Spacing = 6 };
     private SubagentInfo? info;
     private bool expanded;
@@ -40,8 +40,8 @@ public sealed class SubagentView : StackPanel
         AttachedToVisualTree += (_, _) => Refresh();
     }
     public void Update(SubagentInfo value) { info = value; Refresh(); }
-    public void Expand() { expanded = true; Refresh(); }
-    public void Collapse() { expanded = false; Refresh(); }
+    public void Expand() { if (!expanded) { expanded = true; Refresh(); } }
+    public void Collapse() { if (expanded) { expanded = false; Refresh(); } }
     private void Refresh()
     {
         if (info is null) return;

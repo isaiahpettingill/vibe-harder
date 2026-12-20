@@ -46,6 +46,7 @@ public sealed class TranscriptPanel : VirtualizingPanel, ILogicalScrollable
     private Vector offset;
     private (int Index, double Within)? pendingAnchor;
     private bool bottom;
+    private bool collapseOffscreen;
     public bool IsFollowingEnd => bottom;
     public void FollowEnd() { pendingAnchor = null; bottom = true; InvalidateMeasure(); }
     private double width;
@@ -73,7 +74,7 @@ public sealed class TranscriptPanel : VirtualizingPanel, ILogicalScrollable
                 if (below > 0 && next.Y > end) next = new Vector(0, Math.Max(offset.Y, end));
             }
             if (next == offset) return;
-            pendingAnchor = null; Scrolled = true;
+            pendingAnchor = null; Scrolled = collapseOffscreen = true;
             bottom = next.Y >= Math.Max(0, Extent.Height - Viewport.Height) - 1;
             offset = next; InvalidateMeasure(); RaiseScrollInvalidated(EventArgs.Empty);
         }
@@ -191,6 +192,11 @@ public sealed class TranscriptPanel : VirtualizingPanel, ILogicalScrollable
         positionsDirty = true;
         ScrollIntoView(index); UpdateLayout();
         if (!realized.TryGetValue(start, out var container)) return;
+        if (container is ContentControl { Content: TranscriptActionGroup actionGroup })
+        {
+            actionGroup.ShowMember(index - start);
+            UpdateLayout();
+        }
         var target = Avalonia.VisualTree.VisualExtensions.GetVisualDescendants(container).OfType<MessageView>().FirstOrDefault(v => v.Message?.Id == message.Id);
         if (target is not null)
         {
@@ -225,6 +231,25 @@ public sealed class TranscriptPanel : VirtualizingPanel, ILogicalScrollable
     {
         var control = realized[index]; realized.Remove(index);
         RemoveInternalChild(control); ItemContainerGenerator!.ClearItemContainer(control);
+    }
+    private bool CollapseAction(int index, Control container, bool refresh)
+    {
+        if (Items[index] is not Message message || !TranscriptActionGroup.IsAction(message)) return false;
+        if (container is ContentControl { Content: TranscriptActionGroup group })
+        {
+            if (!group.IsExpanded) return false;
+            group.Collapse(refresh);
+        }
+        else
+        {
+            if (!message.OutputExpanded) return false;
+            var view = Avalonia.VisualTree.VisualExtensions.GetVisualDescendants(container).OfType<MessageView>().FirstOrDefault();
+            if (view is not null) view.CollapseOutput(refresh); else MessageView.ResetActionExpansion(message);
+        }
+        heights.Remove(Key(message));
+        sequenceHeights.Remove(message.Sequence);
+        positionsDirty = true;
+        return true;
     }
     protected override Size MeasureOverride(Size availableSize)
     {
@@ -292,7 +317,24 @@ public sealed class TranscriptPanel : VirtualizingPanel, ILogicalScrollable
             if (Items[i] is Message { Role: "user" or "assistant" }) bufferedRows++;
             start = i;
         }
-        foreach (var index in realized.Keys.Where(i => i < start || i > end).ToArray()) Release(index);
+        // Collapse groups even while they are kept warm just outside the viewport.
+        // Use the pre-collapse bounds, then keep the visible anchor after the height changes.
+        var visibleTop = bottom ? Math.Max(0, Top(Items.Count) + progressHeight + below - viewport.Height) : Top(anchor) + within;
+        var offscreen = collapseOffscreen ? realized.Keys.Where(i => i >= start && i <= end &&
+            (Top(i) + HeightAt(i) <= visibleTop || Top(i) >= visibleTop + viewport.Height)).ToArray() : [];
+        collapseOffscreen = false;
+        foreach (var index in offscreen)
+        {
+            var control = realized[index];
+            if (!CollapseAction(index, control, refresh: true)) continue;
+            control.Measure(new(viewport.Width, double.PositiveInfinity));
+            SetHeight(index, Math.Max(1, control.DesiredSize.Height));
+        }
+        foreach (var index in realized.Keys.Where(i => i < start || i > end).ToArray())
+        {
+            CollapseAction(index, realized[index], refresh: false);
+            Release(index);
+        }
         Extent = new(viewport.Width, Math.Max(viewport.Height, Top(Items.Count) + progressHeight + below));
         offset = new(0, bottom ? Extent.Height - viewport.Height : Math.Clamp(Top(anchor) + within, 0, Extent.Height - viewport.Height));
         if (Extent != oldExtent || Viewport != oldViewport || offset != oldOffset) RaiseScrollInvalidated(EventArgs.Empty);
@@ -331,8 +373,10 @@ public sealed class TranscriptPanel : VirtualizingPanel, ILogicalScrollable
         {
             var oldItem = oldIndex < previousItems.Length ? previousItems[oldIndex] : null;
             if (oldItem is not null && indices.TryGetValue(oldItem, out var index) && GroupStart(index) == index &&
-                (oldGroups.GetValueOrDefault(oldIndex) ?? []).SequenceEqual(groups.GetValueOrDefault(index) ?? []))
+                oldGroups.ContainsKey(oldIndex) == groups.ContainsKey(index))
             {
+                if (control is ContentControl { Content: TranscriptActionGroup group } && groups.TryGetValue(index, out var members) &&
+                    !oldGroups[oldIndex].SequenceEqual(members)) group.Replace(members);
                 realized[index] = control;
                 if (index != oldIndex) ItemContainerGenerator!.ItemContainerIndexChanged(control, oldIndex, index);
             }

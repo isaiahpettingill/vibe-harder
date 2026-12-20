@@ -372,6 +372,47 @@ public class ChatPresentationTests
         finally { window.Close(); }
     }
 
+    [Trait("Category", "CI")]
+    [AvaloniaTheory]
+    [InlineData("thought")]
+    [InlineData("tool")]
+    public void LongActionOpensWithATruncatedPlainTextPreview(string role)
+    {
+        var text = string.Join('\n', Enumerable.Range(1, 600).Select(i => $"line {i}"));
+        var view = new MessageView { Message = new Message { Role = role, Text = text } };
+        var window = new Window { Content = view, Width = 500, Height = 680 }; window.Show();
+        try
+        {
+            view.Expand(); window.UpdateLayout();
+            var preview = Assert.Single(view.GetVisualDescendants().OfType<SelectableTextBlock>(), t => t.Name == "LargeMessageText");
+            Assert.StartsWith("line 1\n", preview.Text);
+            Assert.DoesNotContain("line 600", preview.Text);
+            Assert.Empty(view.GetVisualDescendants().OfType<ChatMarkdown>());
+            var before = preview.Text!.Length;
+            view.GetVisualDescendants().OfType<Button>().Single(b => b.Name == "MoreLargeMessage").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            Assert.True(preview.Text!.Length > before);
+            view.Collapse(); Assert.Equal("", preview.Text);
+        }
+        finally { window.Close(); }
+    }
+
+    [Trait("Category", "CI")]
+    [AvaloniaTheory]
+    [InlineData("assistant", true)]
+    [InlineData("tool", false)]
+    public void MathDelimitersAreTypesetInRepliesButNotToolMessages(string role, bool expected)
+    {
+        var view = new MessageView { Message = new Message { Role = role, Text = "Result:\n\n$$\nx^2\n$$" } };
+        var window = new Window { Content = view, Width = 500, Height = 500 }; window.Show();
+        try
+        {
+            view.Expand(); window.UpdateLayout();
+            Assert.Equal(expected, view.GetVisualDescendants().OfType<ScrollViewer>().Any(s => s.Name == "DisplayMath"));
+            if (!expected) Assert.Contains("x^2", Assert.Single(view.GetVisualDescendants().OfType<ChatMarkdown>()).Text);
+        }
+        finally { window.Close(); }
+    }
+
     [AvaloniaFact]
     public async Task LargeRegularMessageLoadsInChunksAndReleasesTextOnCollapse()
     {

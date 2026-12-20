@@ -31,16 +31,21 @@ namespace CodexManager;
 // UI thread for minutes on long non-table lines (including restored messages).
 public sealed class ChatMarkdownEngine : IMarkdownEngine2
 {
-    private static readonly MarkdownPipeline Pipeline = CreatePipeline();
-    private static MarkdownPipeline CreatePipeline()
+    private static readonly MarkdownPipeline MathPipeline = CreatePipeline(renderMath: true);
+    private static readonly MarkdownPipeline PlainPipeline = CreatePipeline(renderMath: false);
+    private MarkdownPipeline Pipeline => MathEnabled ? MathPipeline : PlainPipeline;
+    private static MarkdownPipeline CreatePipeline(bool renderMath)
     {
         var builder = new MarkdownPipelineBuilder().UsePipeTables().UseEmphasisExtras(EmphasisExtraOptions.Strikethrough)
             .UseTaskLists().UseAutoLinks().DisableHtml();
-        builder.InlineParsers.Insert(0, new ChatMath.DelimitedInlineParser());
-        builder.InlineParsers.Insert(0, new ChatMath.DollarInlineParser());
-        builder.BlockParsers.Insert(0, new ChatMath.DollarBlockParser());
-        builder.BlockParsers.Insert(0, new ChatMath.BackslashBlockParser());
-        builder.BlockParsers.Insert(0, new MathEnvironments.Parser());
+        if (renderMath)
+        {
+            builder.InlineParsers.Insert(0, new ChatMath.DelimitedInlineParser());
+            builder.InlineParsers.Insert(0, new ChatMath.DollarInlineParser());
+            builder.BlockParsers.Insert(0, new ChatMath.DollarBlockParser());
+            builder.BlockParsers.Insert(0, new ChatMath.BackslashBlockParser());
+            builder.BlockParsers.Insert(0, new MathEnvironments.Parser());
+        }
         return builder.Build();
     }
     private static readonly SyntaxHighlightProvider Highlighting = new([]);
@@ -50,6 +55,7 @@ public sealed class ChatMarkdownEngine : IMarkdownEngine2
     public MdAvPlugins Plugins { get; set; } = new();
     public bool UseResource { get; set; }
     internal bool LinkAgentRules { get; set; } = true;
+    internal bool MathEnabled { get; set; } = true;
     public CascadeDictionary CascadeResources { get; } = new();
     public IResourceDictionary Resources { get; set; } = new ResourceDictionary();
 
