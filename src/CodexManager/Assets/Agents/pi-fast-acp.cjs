@@ -1,5 +1,5 @@
 const { spawn } = require('node:child_process');
-const { randomBytes } = require('node:crypto');
+const { createHmac, randomBytes } = require('node:crypto');
 const fs = require('node:fs');
 const http = require('node:http');
 const os = require('node:os');
@@ -96,16 +96,23 @@ function relay(child, stateDirectory, token) {
         const params = packet?.params;
         const sessionId = params?.sessionId;
         const options = sessions.get(sessionId);
+        const blocks = Array.isArray(params?.prompt) ? params.prompt : [];
+        const slash = blocks.find(block => block?.type === 'text' && typeof block.text === 'string' && /^\/fast(?:\s|$)/.test(block.text.trim()));
+        const state = readState(sessionId);
+        if (slash && ['session/prompt', '_session/steering'].includes(packet.method) && (!options || !state)) {
+            error(packet.id, -32602, 'Pi Fast mode is unavailable for this session.');
+            return false;
+        }
         if (sessionStarts.has(packet?.method) || packet?.method === 'session/set_config_option' ||
             packet?.method === 'session/set_model' || packet?.method === 'session/set_mode') pending.set(packet.id, sessionId ?? null);
         if (!options || options.some(option => option.id === configId)) return packet;
-        const state = readState(sessionId);
+        const credential = () => createHmac('sha256', token).update(sessionId).digest('base64url');
         if (packet.method === 'session/set_config_option' && params.configId === configId) {
             if (!['on', 'off'].includes(params.value) || selection(decorate(sessionId, options)) === undefined)
                 error(packet.id, -32602, 'Pi Fast mode is unavailable for this session or selection.');
             else {
                 try {
-                    await control(state.port, token, params.value);
+                    await control(state.port, credential(), params.value);
                     const configOptions = decorate(sessionId, options);
                     if (selection(configOptions) === params.value) reply(packet.id, { configOptions });
                     else error(packet.id, -32603, 'Pi did not accept the speed selection.');
@@ -114,8 +121,6 @@ function relay(child, stateDirectory, token) {
             pending.delete(packet.id);
             return false;
         }
-        const blocks = Array.isArray(params?.prompt) ? params.prompt : [];
-        const slash = blocks.find(block => block?.type === 'text' && /^\/fast(?:\s|$)/.test(block.text.trim()));
         if (state && slash && ['session/prompt', '_session/steering'].includes(packet.method)) {
             if (packet.method !== 'session/prompt' || blocks.length !== 1) {
                 error(packet.id, -32602, 'Send /fast on its own, without attachments or steering.');
@@ -124,10 +129,11 @@ function relay(child, stateDirectory, token) {
             const args = slash.text.trim().slice('/fast'.length).trim();
             try {
                 const before = selection(decorate(sessionId, options));
-                const { message } = await control(state.port, token, args);
+                const { message } = await control(state.port, credential(), args);
                 update(sessionId, { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: message } });
                 const configOptions = decorate(sessionId, options);
-                if (selection(configOptions) !== before) update(sessionId, { sessionUpdate: 'config_option_update', configOptions });
+                if (selection(configOptions) !== before) update(sessionId, { sessionUpdate: 'config_option_update', configOptions,
+                    _meta: { vibeHarderPiSpeed: selection(configOptions) } });
                 reply(packet.id, { stopReason: 'end_turn', _meta: { vibeHarderPiSpeedControl: true } });
             } catch { error(packet.id, -32603, 'Unable to change Pi Speed.'); }
             return false;

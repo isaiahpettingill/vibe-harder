@@ -1,17 +1,26 @@
 import { writeFileSync, renameSync, rmSync } from 'node:fs';
 import { createServer } from 'node:http';
+import { createHmac } from 'node:crypto';
 import { join } from 'node:path';
 
 const entryType = 'vibe-harder-pi-fast';
 const supportsFast = model => (model?.provider === 'openai-codex' && model.api === 'openai-codex-responses') ||
     (model?.provider === 'openai' && model.api === 'openai-responses');
 const description = 'Set or check OpenAI priority speed: on, off, status';
+const launchKey = Symbol.for('vibe-harder.pi-fast.launch');
+// Retain the configuration within Pi across extension reloads, not in its tool environment.
+const launch = globalThis[launchKey] ??= {
+    directory: process.env.VIBE_HARDER_PI_FAST_STATE, secret: process.env.VIBE_HARDER_PI_FAST_TOKEN
+};
+delete process.env.VIBE_HARDER_PI_FAST_STATE;
+delete process.env.VIBE_HARDER_PI_FAST_TOKEN;
 
 export default function (pi) {
+    // The current extension settings API also guarantees provider request hooks are available.
+    if (typeof pi.getSettings !== 'function') return;
     let enabled = false;
     let model, server, statePath, sessionId;
-    const directory = process.env.VIBE_HARDER_PI_FAST_STATE;
-    const token = process.env.VIBE_HARDER_PI_FAST_TOKEN;
+    const { directory, secret } = launch;
     function publish() {
         const address = server?.address();
         if (!statePath || !address) return;
@@ -54,7 +63,8 @@ export default function (pi) {
     pi.on('session_start', async (event, ctx) => {
         shutDown();
         restore(event, ctx);
-        if (!directory || !token || !/^[\w-]+$/.test(sessionId)) return;
+        if (!directory || !secret || !/^[\w-]+$/.test(sessionId)) return;
+        const token = createHmac('sha256', secret).update(sessionId).digest('base64url');
         // Only the local ACP launcher has the capability token. Speed changes are not prompts.
         server = createServer((request, response) => {
             if (request.method !== 'POST' || request.headers.authorization !== `Bearer ${token}`) {
@@ -68,7 +78,8 @@ export default function (pi) {
             }
             try {
                 const args = decodeURIComponent(request.url.slice(1));
-                response.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify(change(args)));
+                const result = JSON.stringify(change(args));
+                response.writeHead(200, { 'content-type': 'application/json' }).end(result);
             } catch { response.writeHead(500).end(); }
         });
         statePath = join(directory, sessionId);

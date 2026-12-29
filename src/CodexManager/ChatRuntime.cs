@@ -230,13 +230,15 @@ public sealed partial class ChatRuntime(Chat chat, Workspace workspace, Store st
             Configure(result);
             if (chat.ConfigOptions.FirstOrDefault(c => c.Id == config.Id)?.Current != value)
                 throw new IOException("The agent did not accept the selected value.");
-            // Pi records Fast in its session, not as a paid default for other chats.
-            if (remember && !(chat.Provider == AgentProvider.Pi && config.Id == PiFastMode.Option) &&
-                !(chat.Provider == AgentProvider.Codex && config.Id == CodexUltrafast.SpeedOption && value == "ultrafast"))
+            if (remember && !(chat.Provider == AgentProvider.Codex && config.Id == CodexUltrafast.SpeedOption && value == "ultrafast"))
             {
                 store.Setting(ChatConfigKey(config.Id), value);
-                store.Setting(WorkspaceConfigKey(config.Id), value);
-                store.Setting(GlobalConfigKey(config.Id), value);
+                // Pi Fast is an opt-in for this chat, not a paid workspace or global default.
+                if (chat.Provider != AgentProvider.Pi || config.Id != PiFastMode.Option)
+                {
+                    store.Setting(WorkspaceConfigKey(config.Id), value);
+                    store.Setting(GlobalConfigKey(config.Id), value);
+                }
             }
             if (FullAccess(config) is not null) store.Setting(AccessKey(config), value);
             if (ModelPicker.IsModel(config)) ModelPicker.Remember(store, chat.Provider, value);
@@ -409,7 +411,9 @@ public sealed partial class ChatRuntime(Chat chat, Workspace workspace, Store st
         ReadHistoryCapabilities(init);
         ReadExtensionCapabilities(init); ReadPromptCapabilities(init);
         SupportsSteering = SupportsDiracWhisper || init.TryGetProperty("_meta", out var meta) && meta.TryGetProperty("steering", out var steering) && steering.TryGetProperty("supported", out var supported) && supported.ValueKind == JsonValueKind.True;
-        loading = chat.SessionId is not null;
+        // A blank Pi session has no provider transcript to load, even after a local speed command.
+        loading = chat.SessionId is not null && !(chat.Provider == AgentProvider.Pi && PiFastMode.IsManaged(launchCommand) &&
+            store.Setting("unmaterialized:" + chat.Id) == chat.SessionId);
         restoreDiracContext = chat.Provider == AgentProvider.Dirac && loading;
         replaying = loading && replayHistory;
         try
@@ -497,7 +501,11 @@ public sealed partial class ChatRuntime(Chat chat, Workspace workspace, Store st
         while (chat.ConfigOptions.Where(c => !applied.Contains(c.Id)).OrderBy(c => c.Id == "mode" || c.Kind == "mode" ? 0 : c.Id == "provider" ? 1 : ModelPicker.IsModel(c) ? 2 : 3).FirstOrDefault() is { } option)
         {
             var id = option.Id; applied.Add(id);
-            if (chat.Provider == AgentProvider.Pi && id == PiFastMode.Option) continue;
+            if (chat.Provider == AgentProvider.Pi && id == PiFastMode.Option)
+            {
+                if (store.Setting(ChatConfigKey(id)) is { } speed && speed != option.Current) await SetConfigCore(option, speed);
+                continue;
+            }
             var value = PreferredConfig(option);
             // Older OpenCode installs kept model choices only in picker recents.
             // Migrate those only when no scoped (or legacy) preference exists.
@@ -576,6 +584,10 @@ public sealed partial class ChatRuntime(Chat chat, Workspace workspace, Store st
             await ConnectWithRecovery(chat.Messages.Count == 0, turn.Token);
             await RestoreAccess();
             turn.Token.ThrowIfCancellationRequested();
+            var piSpeedCommand = chat.Provider == AgentProvider.Pi && PiFastMode.IsFastCommand(text) &&
+                PiFastMode.IsManaged(ResolveCommand?.Invoke() ?? command);
+            if (piSpeedCommand && !chat.ConfigOptions.Any(config => config.Id == PiFastMode.Option))
+                throw new IOException("Pi Fast mode is unavailable in this session.");
             if (chat.Provider == AgentProvider.VTCode)
                 VtCodeLaunch.EnsureAuthentication(chat.ConfigOptions, vtOpenAiPinned);
             string? restoredContext = null;
@@ -595,7 +607,7 @@ public sealed partial class ChatRuntime(Chat chat, Workspace workspace, Store st
             // A blank prompt reads to the agent as an interruption; say why it is being resumed.
             if (continuation) content.Add((JsonNode)RpcJson.Object(("type", "text"), ("text", ResumePrompt)));
             foreach (var block in await PromptContent(continuation ? "" : text, attachments)) content.Add((JsonNode)block);
-            store.Setting("unmaterialized:" + chat.Id, "");
+            if (!piSpeedCommand) store.Setting("unmaterialized:" + chat.Id, "");
             following = FollowAsyncQuestions(turn.Token);
             async Task<JsonElement> Prompt(JsonArray? next = null)
             {
@@ -760,7 +772,15 @@ public sealed partial class ChatRuntime(Chat chat, Workspace workspace, Store st
     {
         if (update.TryGetProperty("sessionUpdate", out var commandKind) && commandKind.GetString() == "available_commands_update")
         { chat.Commands = SlashCommand.Read(update); Changed?.Invoke(); return; }
-        if (update.TryGetProperty("sessionUpdate", out var configKind) && configKind.GetString() == "config_option_update") { Configure(update); if (connected && !loading && !reconnecting && !IsConfiguring) _ = RestoreConfiguration(); return; }
+        if (update.TryGetProperty("sessionUpdate", out var configKind) && configKind.GetString() == "config_option_update")
+        {
+            if (chat.Provider == AgentProvider.Pi && update.TryGetProperty("_meta", out var configMeta) && configMeta.ValueKind == JsonValueKind.Object &&
+                configMeta.TryGetProperty("vibeHarderPiSpeed", out var speed) && speed.ValueKind == JsonValueKind.String && speed.GetString() is "on" or "off")
+                store.Setting(ChatConfigKey(PiFastMode.Option), speed.GetString()!);
+            Configure(update);
+            if (connected && !loading && !reconnecting && !IsConfiguring) _ = RestoreConfiguration();
+            return;
+        }
         if ((loading && !replaying) || lifetime.IsCancellationRequested) return;
         var kind = update.GetProperty("sessionUpdate").GetString();
         if (kind == "usage_update")

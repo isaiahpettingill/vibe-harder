@@ -11,11 +11,14 @@ internal static partial class PiFastMode
     private const string Extension = "pi-fast-extension.mjs";
 
     internal static bool IsManaged(string command) => ManagedCommand().IsMatch(command);
+    internal static bool IsFastCommand(string text) => FastCommand().IsMatch(text);
 
     internal static ProcessStartInfo Start(Workspace workspace, string command, Dictionary<string, string>? environment, string? profile)
     {
         var match = ManagedCommand().Match(command);
         var version = match.Groups["version"].Value;
+        if (OperatingSystem.IsWindows() && !workspace.IsWsl && Version.TryParse(version.Split('-')[0], out var pinned) && pinned < new Version(0, 0, 34))
+            return Hosts.Agent(workspace, command, environment, isolateMemory: true);
         try
         {
             var directory = Path.Combine(profile ?? Store.DataDirectory, "pi-fast-mode");
@@ -53,4 +56,6 @@ internal static partial class PiFastMode
 
     [GeneratedRegex(@"^npx -y (?<offline>--prefer-offline )?pi-acp@(?<version>latest|\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?)$")]
     private static partial Regex ManagedCommand();
+    [GeneratedRegex(@"^\s*/fast(?:\s|$)")]
+    private static partial Regex FastCommand();
 }

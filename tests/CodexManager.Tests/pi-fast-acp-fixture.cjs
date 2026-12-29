@@ -17,6 +17,7 @@ async function run() {
     const { default: extension } = await import(pathToFileURL(process.env.VIBE_HARDER_PI_FAST_EXTENSION));
     const model = params => params.eligible === false ? other : (params.useResponses ? responses : codex);
     extension({
+        getSettings: () => ({}),
         on: (name, handler) => events.set(name, handler),
         registerCommand: (name, command) => commands.set(name, command),
         appendEntry: (customType, data) => state.get(sessionId).push({ type: 'custom', customType, data })
