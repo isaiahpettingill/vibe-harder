@@ -161,6 +161,7 @@ public sealed partial class ChatRuntime
                 }
                 foreach (var option in chat.ConfigOptions.OrderByDescending(ModelPicker.IsModel))
                 {
+                    if (chat.Provider == AgentProvider.Pi && option.Id == PiFastMode.Option) continue;
                     var inherited = candidate.ConfigOptions.FirstOrDefault(value => value.Id == option.Id);
                     if (inherited is null || inherited.Current == option.Current || !inherited.Values.Any(value => value.Value == option.Current)) continue;
                     await branch.SetConfig(inherited, option.Current).WaitAsync(lifetime.Token);

@@ -230,7 +230,9 @@ public sealed partial class ChatRuntime(Chat chat, Workspace workspace, Store st
             Configure(result);
             if (chat.ConfigOptions.FirstOrDefault(c => c.Id == config.Id)?.Current != value)
                 throw new IOException("The agent did not accept the selected value.");
-            if (remember && !(chat.Provider == AgentProvider.Codex && config.Id == CodexUltrafast.SpeedOption && value == "ultrafast"))
+            // Pi records Fast in its session, not as a paid default for other chats.
+            if (remember && !(chat.Provider == AgentProvider.Pi && config.Id == PiFastMode.Option) &&
+                !(chat.Provider == AgentProvider.Codex && config.Id == CodexUltrafast.SpeedOption && value == "ultrafast"))
             {
                 store.Setting(ChatConfigKey(config.Id), value);
                 store.Setting(WorkspaceConfigKey(config.Id), value);
@@ -495,6 +497,7 @@ public sealed partial class ChatRuntime(Chat chat, Workspace workspace, Store st
         while (chat.ConfigOptions.Where(c => !applied.Contains(c.Id)).OrderBy(c => c.Id == "mode" || c.Kind == "mode" ? 0 : c.Id == "provider" ? 1 : ModelPicker.IsModel(c) ? 2 : 3).FirstOrDefault() is { } option)
         {
             var id = option.Id; applied.Add(id);
+            if (chat.Provider == AgentProvider.Pi && id == PiFastMode.Option) continue;
             var value = PreferredConfig(option);
             // Older OpenCode installs kept model choices only in picker recents.
             // Migrate those only when no scoped (or legacy) preference exists.
@@ -620,12 +623,18 @@ public sealed partial class ChatRuntime(Chat chat, Workspace workspace, Store st
                 !chat.Messages.Any(m => m.Sequence > user.Sequence && m.Role is "assistant" or "tool" && !string.IsNullOrWhiteSpace(m.Text)))
                 throw new IOException(await PiDiagnostics.ReadError(workspace, chat.SessionId!, user.Timestamp ?? DateTimeOffset.UtcNow)
                     ?? "Pi ended the turn without a response. The pi-acp adapter can suppress Pi errors. Check Pi's model and authentication in this workspace's environment; your message has been kept for retry.");
-            result = await ReviewCompletion(user, result, Prompt, turn.Token);
+            var piSpeedControl = chat.Provider == AgentProvider.Pi && result.TryGetProperty("_meta", out var meta) &&
+                meta.ValueKind == JsonValueKind.Object && meta.TryGetProperty("vibeHarderPiSpeedControl", out var control) && control.ValueKind == JsonValueKind.True;
+            if (!piSpeedControl) result = await ReviewCompletion(user, result, Prompt, turn.Token);
             restoreDiracContext = false;
             if (restoreContext) store.Setting("restoreContext:" + chat.Id, "");
             chat.Status = result.TryGetProperty("stopReason", out var reason) && reason.GetString() == "cancelled" ? "Interrupted" : "Ready";
             completed = chat.Status == "Ready" && !turn.IsCancellationRequested;
-            if (completed) { chat.NeedsLogin = false; AuthenticationSucceeded?.Invoke(); chat.InterruptedInput = null; chat.HasUnreadCompletion = true; TurnCompleted?.Invoke(); }
+            if (completed)
+            {
+                chat.NeedsLogin = false; AuthenticationSucceeded?.Invoke(); chat.InterruptedInput = null;
+                if (!piSpeedControl) { chat.HasUnreadCompletion = true; TurnCompleted?.Invoke(); }
+            }
 
         }
         catch (OperationCanceledException)

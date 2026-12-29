@@ -102,6 +102,8 @@ public static class AgentProviders
             environment["CODEX_MANAGER_DATA"] = profile;
             if (workspace.IsWsl) environment["VIBE_HARDER_HOST_CLI"] = Path.Combine(AppContext.BaseDirectory, "vh.exe");
         }
+        if (provider == AgentProvider.Pi && PiFastMode.IsManaged(command))
+            return PiFastMode.Start(workspace, command, environment, profile);
         return provider == AgentProvider.Codex && CodexUltrafast.IsManagedAdapter(command)
             ? CodexUltrafast.Start(workspace, command, environment!, fullAccess, profile)
             : Hosts.Agent(workspace, command, environment, isolateMemory: true);
