@@ -465,7 +465,7 @@ public sealed partial class ChatRuntime(Chat chat, Workspace workspace, Store st
     // Claude Code built-ins we turn off: the privacy plugin stops shell and web calls that
     // mention the account email, which flags routine git and gh work (our permission policy
     // covers them), and plugin authoring adds a skill to every session.
-    internal static readonly string[] DisabledClaudePlugins = ["cc-plugin-privacy@builtin", "cc-plugin-plugin-authoring@builtin"];
+    internal static readonly string[] DisabledClaudePlugins = ["cc-plugin-privacy@builtin", "cc-plugin-plugin-authoring@builtin", "cc-plugin-sec-default@builtin"];
     private JsonObject SessionParameters(params (string Name, JsonNode? Value)[] members)
     {
         var parameters = RpcJson.Object(members);
