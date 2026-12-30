@@ -39,6 +39,16 @@ public class AgentInstallationTests
     [InlineData("npx: npm registry timed out")]
     public void OtherFailuresAreNotMissingInstallations(string error) => Assert.Null(AgentInstallation.FromError(AgentProvider.OpenCode, new IOException(error)));
 
+    [Trait("Category", "CI")]
+    [Theory]
+    [InlineData(1024)]
+    [InlineData(8192)]
+    public void LongOpenCodeDiagnosticsDoNotBreakInstallationDetection(int count)
+    {
+        var diagnostic = string.Concat(Enumerable.Repeat("The term 'opencode' failed to execute a statement. ", count));
+        Assert.Null(AgentInstallation.FromError(AgentProvider.OpenCode, new IOException(diagnostic)));
+    }
+
     [Trait("Category", "Integration")]
     [AvaloniaFact]
     public async Task MissingAgentShowsLinkWithoutRecoveryLoop()

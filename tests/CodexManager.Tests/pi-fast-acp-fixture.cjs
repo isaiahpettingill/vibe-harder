@@ -10,12 +10,13 @@ const events = new Map();
 let ctx, sessionId;
 const thinking = { id: 'thought_level', category: 'thought_level', type: 'select', name: 'Thinking', currentValue: 'xhigh', options: [{ value: 'xhigh', name: 'xhigh' }] };
 function options() {
-    const currentValue = `${ctx.model.provider}/fixture`;
+    const currentValue = `${ctx.model.provider}/${ctx.model.id}`;
     return [{ id: 'model', category: 'model', type: 'select', name: 'Model', currentValue, options: [{ value: currentValue, name: 'Fixture' }] }, thinking];
 }
 async function run() {
     const { default: extension } = await import(pathToFileURL(process.env.VIBE_HARDER_PI_FAST_EXTENSION));
-    const model = params => params.eligible === false ? other : (params.useResponses ? responses : codex);
+    const model = params => ({ ...(params.eligible === false ? other : (params.useResponses ? responses : codex)),
+        id: params.astra ? 'gpt-6.3-astra' : 'fixture' });
     extension({
         getSettings: () => ({}),
         on: (name, handler) => events.set(name, handler),
@@ -61,8 +62,10 @@ async function run() {
                     await commands.get(match[1]).handler(match[2], ctx);
                     result = { stopReason: 'end_turn' };
                 } else {
-                    const payload = { reasoning: { effort: thinking.currentValue } };
+                    await events.get('before_agent_start')({ messageType: 'user' }, ctx);
+                    const payload = { reasoning: { effort: thinking.currentValue }, tools: [], input: [] };
                     result = await events.get('before_provider_request')({ payload }, ctx) ?? payload;
+                    await events.get('agent_settled')({}, ctx);
                 }
                 break;
             }

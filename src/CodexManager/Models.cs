@@ -115,6 +115,8 @@ public sealed class Chat : Observable
 public sealed record PendingInput(string Text, Attachment[] Attachments)
 {
     public bool Automated { get; init; }
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
+    public bool RequiresManualResume { get; init; }
     public string Id { get; init; } = Guid.NewGuid().ToString("N");
 }
 

@@ -125,17 +125,14 @@ public sealed class RemoteChatSession : IChatSession
         var json = (result["commandOptions"] ?? result["commands"])?.ToJsonString() ?? "";
         if (json == commandsJson) return;
         commandsJson = json;
-        chat.Commands = result["commandOptions"] is JsonArray detailed
-            ? detailed.Select(c => new SlashCommand(c!["name"]!.GetValue<string>(), c["description"]?.GetValue<string>() ?? "", c["hint"]?.GetValue<string>())).ToArray()
-            : result["commands"]?.AsArray().Select(c => new SlashCommand(c!.GetValue<string>().TrimStart('/'), "", null)).ToArray() ?? [];
+        chat.Commands = SlashCommand.ReadRemote(result);
     }
     private void ApplyConfig(JsonNode result)
     {
         var json = result["config"]?.ToJsonString() ?? "[]";
         if (json == configJson) return;
         configJson = json;
-        chat.ConfigOptions = result["config"]?.AsArray().Select(c => new SessionConfig(c!["id"]!.GetValue<string>(), c["name"]!.GetValue<string>(), c["kind"]?.GetValue<string>() ?? "select",
-            c["current"]!.GetValue<string>(), c["values"]!.AsArray().Select(v => new SessionValue(v!["value"]!.GetValue<string>(), v["name"]!.GetValue<string>())).ToArray())).ToArray() ?? [];
+        chat.ConfigOptions = SessionConfig.ReadRemote(result);
         chat.ConfigVersion++;
     }
     // The host's recently used models for this chat's provider, for the model picker.

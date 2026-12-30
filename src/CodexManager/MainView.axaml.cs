@@ -1889,7 +1889,7 @@ public partial class MainView : UserControl
         var updateResume = DesktopUpdater.ConsumeResumeChats(store, Environment.GetCommandLineArgs().Contains("--updated"));
         // Never reopen a workspace the user closed: its interrupted requests become drafts.
         foreach (var chat in chats.Where(c => c.InterruptedInput is not null && !workspaces.Any(w => w.Id == c.WorkspaceId)).ToArray()) KeepInterruptedAsDraft(chat);
-        var interrupted = chats.Where(c => c.InterruptedInput is not null).ToArray();
+        var interrupted = chats.Where(c => c.InterruptedInput is { RequiresManualResume: false }).ToArray();
         if (interrupted.Length == 0 || closing) return;
         if (store.Setting("autoResume") == "1" || updateResume.Count > 0)
         {
@@ -1932,6 +1932,7 @@ public partial class MainView : UserControl
     }
     private async Task ResumeInterrupted(Chat chat, Workspace owner, PendingInput input, bool afterUpdate = false, bool automatic = false)
     {
+        if (automatic && input.RequiresManualResume) return;
         var runtime = Runtime(chat, owner);
         while (runtime.IsReconnecting || runtime.IsLoadingHistory) { if (closing) return; await Task.Delay(50); }
         if (chat.Busy || closing) return;
@@ -1951,8 +1952,11 @@ public partial class MainView : UserControl
         }
         if (closing || chat.Busy) return;
         chat.InterruptedInput = null;
-        if (chat.Draft == input.Text) { chat.Draft = ""; if (ReferenceEquals(current, chat)) Composer.Text = ""; }
-        foreach (var attachment in input.Attachments) chat.Attachments.Remove(attachment);
+        if (!input.RequiresManualResume)
+        {
+            if (chat.Draft == input.Text) { chat.Draft = ""; if (ReferenceEquals(current, chat)) Composer.Text = ""; }
+            foreach (var attachment in input.Attachments) chat.Attachments.Remove(attachment);
+        }
         await runtime.Send(" ", [], autoResume: automatic);
     }
     private bool shutdownComplete;

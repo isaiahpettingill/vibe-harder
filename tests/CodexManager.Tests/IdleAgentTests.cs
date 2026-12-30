@@ -72,8 +72,10 @@ public class IdleAgentTests
         while (!runtime.IsConnected || chat.Busy) await Task.Delay(10, timeout.Token);
     }
     [Trait("Category", "Integration")]
-    [AvaloniaFact]
-    public async Task VisibleBusyAndRemoteChatsKeepTheirProcess()
+    [AvaloniaTheory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task VisibleBusyAndRemoteChatsKeepTheirProcess(bool pressure)
     {
         var directory = Path.Combine(Path.GetTempPath(), "idle-agent", Guid.NewGuid().ToString("N"));
         using var store = new Store(directory);
@@ -83,14 +85,18 @@ public class IdleAgentTests
         await runtime.Connect();
         var now = DateTimeOffset.UtcNow;
         runtime.IsActiveView = () => true;
-        await runtime.ReleaseIfIdle(now); await runtime.ReleaseIfIdle(now.AddMinutes(5)); Assert.True(runtime.IsConnected);
+        await runtime.ReleaseIfIdle(now, pressure); await runtime.ReleaseIfIdle(now.AddMinutes(5), pressure); Assert.True(runtime.IsConnected);
         runtime.IsActiveView = () => false; chat.Busy = true;
-        await runtime.ReleaseIfIdle(now.AddMinutes(6)); Assert.True(runtime.IsConnected);
+        await runtime.ReleaseIfIdle(now.AddMinutes(6), pressure); Assert.True(runtime.IsConnected);
         chat.Busy = false; runtime.KeepAlive();
-        await runtime.ReleaseIfIdle(now); Assert.True(runtime.IsConnected);
-        await runtime.ReleaseIfIdle(now.AddSeconds(16));
-        await runtime.ReleaseIfIdle(now.AddSeconds(105)); Assert.True(runtime.IsConnected);
-        await runtime.ReleaseIfIdle(now.AddSeconds(106)); Assert.False(runtime.IsConnected);
+        await runtime.ReleaseIfIdle(now, pressure); Assert.True(runtime.IsConnected);
+        await runtime.ReleaseIfIdle(now.AddSeconds(16), pressure);
+        if (!pressure)
+        {
+            await runtime.ReleaseIfIdle(now.AddSeconds(105)); Assert.True(runtime.IsConnected);
+            await runtime.ReleaseIfIdle(now.AddSeconds(106));
+        }
+        Assert.False(runtime.IsConnected);
     }
     [Trait("Category", "Integration")]
     [AvaloniaFact]

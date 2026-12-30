@@ -47,37 +47,32 @@ public sealed partial class ChatRuntime(Chat chat, Workspace workspace, Store st
     public Func<bool>? IsActiveView { get; set; }
     private DateTimeOffset? idleSince;
     private DateTimeOffset remoteViewUntil;
-    private DispatcherTimer? idleTimer;
     private Task? idleShutdown;
     private int pendingPermissions;
     private int pendingQuestions;
     public void KeepAlive() { remoteViewUntil = DateTimeOffset.UtcNow.AddSeconds(15); idleSince = null; }
-    public async Task ReleaseIfIdle(DateTimeOffset now)
+    public async Task ReleaseIfIdle(DateTimeOffset now, bool memoryPressure = false)
     {
-        if (client is null || lifetime.IsCancellationRequested) { idleTimer?.Stop(); idleSince = null; return; }
+        if (client is null || lifetime.IsCancellationRequested) { SharedAgentIdleMonitor.Remove(this); idleSince = null; return; }
         // Background tasks and autonomous cycles run in the agent process; stopping it would kill them.
         if (chat.Busy || HasBackgroundWork || IsChangingHistory || chat.NeedsPermission || loading || reconnecting || IsLoadingHistory || IsConfiguring || IsRecovering || IsSteering || advancingQueue || IsActiveView?.Invoke() == true || now < remoteViewUntil)
         { idleSince = null; return; }
         idleSince ??= now;
-        if (now - idleSince < IdleTimeout) return;
+        if (!memoryPressure && now - idleSince < IdleTimeout) return;
         // Detach before disposal so the intentional exit cannot trigger auto-reconnect.
-        var previous = client; client = null; connected = false; idleTimer?.Stop(); idleSince = null;
+        var previous = client; client = null; connected = false; SharedAgentIdleMonitor.Remove(this); idleSince = null;
         await previous.DisposeAsync();
         Changed?.Invoke();
     }
-    private void StartIdleTimer()
+    private void StartIdleTimer() { idleSince = null; SharedAgentIdleMonitor.Add(this); }
+    internal void CheckIdle(DateTimeOffset now, bool memoryPressure)
     {
-        if (idleTimer is null)
-        {
-            idleTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(1) };
-            idleTimer.Tick += async (_, _) =>
-            {
-                if (idleShutdown is { IsCompleted: false }) return;
-                try { await (idleShutdown = ReleaseIfIdle(DateTimeOffset.UtcNow)); }
-                catch (Exception error) { AppDiagnostics.Record("Stop idle agent", error); }
-            };
-        }
-        idleSince = null; idleTimer.Start();
+        if (idleShutdown is not { IsCompleted: false }) idleShutdown = ReleaseIdleAgent(now, memoryPressure);
+    }
+    private async Task ReleaseIdleAgent(DateTimeOffset now, bool memoryPressure)
+    {
+        try { await ReleaseIfIdle(now, memoryPressure); }
+        catch (Exception error) { AppDiagnostics.Record("Stop idle agent", error); }
     }
     public Func<JsonElement, CancellationToken, Task<JsonObject>>? Permission { get; set; }
     public Func<JsonElement, CancellationToken, Task<JsonObject>>? Elicitation { get; set; }
@@ -233,8 +228,8 @@ public sealed partial class ChatRuntime(Chat chat, Workspace workspace, Store st
             if (remember && !(chat.Provider == AgentProvider.Codex && config.Id == CodexUltrafast.SpeedOption && value == "ultrafast"))
             {
                 store.Setting(ChatConfigKey(config.Id), value);
-                // Pi Fast is an opt-in for this chat, not a paid workspace or global default.
-                if (chat.Provider != AgentProvider.Pi || config.Id != PiFastMode.Option)
+                // Pi priority and persistent thinking are opt-ins for this chat only.
+                if (chat.Provider != AgentProvider.Pi || !PiFastMode.IsChatOption(config.Id))
                 {
                     store.Setting(WorkspaceConfigKey(config.Id), value);
                     store.Setting(GlobalConfigKey(config.Id), value);
@@ -301,21 +296,23 @@ public sealed partial class ChatRuntime(Chat chat, Workspace workspace, Store st
     }
     private void SendQueuedWhenReady()
     {
-        if (connected && !chat.NeedsLogin && !reconnecting && chat.Status == "Ready" && chat.QueuedInputs.FirstOrDefault() is { } next)
+        if (connected && !chat.NeedsLogin && !reconnecting && !IsRecovering && chat.InterruptedInput?.RequiresManualResume != true && chat.Status == "Ready" && chat.QueuedInputs.FirstOrDefault() is { } next)
             Dispatcher.UIThread.Post(async () =>
             {
-                if (!lifetime.IsCancellationRequested && connected && !reconnecting && !IsPreparing && !chat.Busy && chat.QueuedInputs.Contains(next))
+                if (!lifetime.IsCancellationRequested && connected && !reconnecting && !IsRecovering && chat.InterruptedInput?.RequiresManualResume != true && !IsPreparing && !chat.Busy && chat.QueuedInputs.Contains(next))
                 { RemoveQueued(next); await Send(next); }
             });
     }
     public async Task Connect(bool replayHistory = false)
     {
         installation = null;
+        SharedAgentIdleMonitor.Remove(this);
         try { await ConnectCore(replayHistory); }
         catch (Exception error) when (AgentInstallation.FromError(chat.Provider, error) is { } missing)
         {
             installation = missing; ShowInstallation(); throw;
         }
+        finally { if (client is not null && !lifetime.IsCancellationRequested) StartIdleTimer(); }
     }
     private AgentInstallation? installation;
     private void ShowInstallation()
@@ -355,7 +352,6 @@ public sealed partial class ChatRuntime(Chat chat, Workspace workspace, Store st
         if (BackendMaintenance is { } maintenance) await maintenance.BeforeStart(workspace, chat.Provider, StartAgent, timeout.Token);
         else StartAgent();
         if (client is null) throw new IOException("Could not start the agent.");
-        StartIdleTimer();
         var connection = client;
         client.ExtensionNotification += (method, parameters) => Dispatcher.UIThread.Post(() =>
         {
@@ -454,7 +450,7 @@ public sealed partial class ChatRuntime(Chat chat, Workspace workspace, Store st
                 await SetConfigCore(providerOption, available.Value);
             await RestoreAccess();
             if (chat.ConfigOptions.FirstOrDefault(c => c.Id == "provider") is { } selectedProvider && authenticatedProviders?.Contains(selectedProvider.Current) == true) chat.NeedsLogin = false;
-            connected = true; connectedAt = DateTimeOffset.UtcNow; StartIdleTimer();
+            connected = true; connectedAt = DateTimeOffset.UtcNow;
         }
         finally { loading = false; replaying = false; }
     }
@@ -501,7 +497,7 @@ public sealed partial class ChatRuntime(Chat chat, Workspace workspace, Store st
         while (chat.ConfigOptions.Where(c => !applied.Contains(c.Id)).OrderBy(c => c.Id == "mode" || c.Kind == "mode" ? 0 : c.Id == "provider" ? 1 : ModelPicker.IsModel(c) ? 2 : 3).FirstOrDefault() is { } option)
         {
             var id = option.Id; applied.Add(id);
-            if (chat.Provider == AgentProvider.Pi && id == PiFastMode.Option)
+            if (chat.Provider == AgentProvider.Pi && PiFastMode.IsChatOption(id))
             {
                 if (store.Setting(ChatConfigKey(id)) is { } speed && speed != option.Current) await SetConfigCore(option, speed);
                 continue;
@@ -572,9 +568,12 @@ public sealed partial class ChatRuntime(Chat chat, Workspace workspace, Store st
         lastTurnRecoverable = false;
         chat.HasUnreadCompletion = false; chat.Busy = true; chat.Status = "Connecting…"; Changed?.Invoke();
         turn = CancellationTokenSource.CreateLinkedTokenSource(lifetime.Token);
-        chat.PendingInput = input; store.Save(chat);
+        // OpenCode may execute a prompt before persisting it. A host crash must not auto-continue an ambiguous turn.
+        chat.PendingInput = chat.Provider == AgentProvider.OpenCode ? input with { RequiresManualResume = true } : input;
+        store.Save(chat);
         store.Setting("interrupted:" + chat.Id, JsonSerializer.Serialize(chat.PendingInput, StoreJsonContext.Default.PendingInput));
         var recoverConnection = false;
+        var openCodeFailure = false;
         var completed = false;
         Task? following = null;
         try
@@ -584,10 +583,10 @@ public sealed partial class ChatRuntime(Chat chat, Workspace workspace, Store st
             await ConnectWithRecovery(chat.Messages.Count == 0, turn.Token);
             await RestoreAccess();
             turn.Token.ThrowIfCancellationRequested();
-            var piSpeedCommand = chat.Provider == AgentProvider.Pi && PiFastMode.IsFastCommand(text) &&
-                PiFastMode.IsManaged(ResolveCommand?.Invoke() ?? command);
-            if (piSpeedCommand && !chat.ConfigOptions.Any(config => config.Id == PiFastMode.Option))
-                throw new IOException("Pi Fast mode is unavailable in this session.");
+            var piControl = chat.Provider == AgentProvider.Pi && PiFastMode.IsManaged(ResolveCommand?.Invoke() ?? command)
+                ? PiFastMode.CommandOption(text) : null;
+            if (piControl is not null && !chat.ConfigOptions.Any(config => config.Id == piControl))
+                throw new IOException("This Pi setting is unavailable for the current model.");
             if (chat.Provider == AgentProvider.VTCode)
                 VtCodeLaunch.EnsureAuthentication(chat.ConfigOptions, vtOpenAiPinned);
             string? restoredContext = null;
@@ -607,7 +606,7 @@ public sealed partial class ChatRuntime(Chat chat, Workspace workspace, Store st
             // A blank prompt reads to the agent as an interruption; say why it is being resumed.
             if (continuation) content.Add((JsonNode)RpcJson.Object(("type", "text"), ("text", ResumePrompt)));
             foreach (var block in await PromptContent(continuation ? "" : text, attachments)) content.Add((JsonNode)block);
-            if (!piSpeedCommand) store.Setting("unmaterialized:" + chat.Id, "");
+            if (piControl is null) store.Setting("unmaterialized:" + chat.Id, "");
             following = FollowAsyncQuestions(turn.Token);
             async Task<JsonElement> Prompt(JsonArray? next = null)
             {
@@ -657,13 +656,20 @@ public sealed partial class ChatRuntime(Chat chat, Workspace workspace, Store st
         catch (Exception error)
         {
             chat.NeedsLogin |= AgentProviders.IsAuthenticationError(error);
-            recoverConnection = (client?.Alive != true || IsNetworkFailure(error)) && !turn.IsCancellationRequested && !chat.NeedsLogin && installation is null;
+            openCodeFailure = OpenCodeRecovery.CanReconnect(chat.Provider, error);
+            recoverConnection = (openCodeFailure || client?.Alive != true || IsNetworkFailure(error)) && !turn.IsCancellationRequested && !chat.NeedsLogin && installation is null;
             lastTurnRecoverable = recoverConnection;
-            chat.InterruptedInput = new(text, attachments);
+            var manualResume = chat.Provider == AgentProvider.OpenCode;
+            chat.InterruptedInput = input with { RequiresManualResume = manualResume };
+            if (manualResume) store.Setting("interrupted:" + chat.Id, JsonSerializer.Serialize(chat.InterruptedInput, StoreJsonContext.Default.PendingInput));
             chat.Status = "Connection error";
             ShowInstallation();
             var help = chat.Provider == AgentProvider.VTCode ? VtCodeLaunch.FailureHelp(error.Message) : null;
-            if (!IsRecovering && installation is null) Add("system", recoverConnection ? "**Connection interrupted.** Waiting to reconnect and restore this session.\n\n" + error.Message : "**Could not complete the turn.**\n\n" + error.Message + "\n\n" + (help ?? $"Check the {AgentProviders.Get(chat.Provider).Name} adapter command and authentication in this workspace’s environment."));
+            if (!IsRecovering && installation is null)
+                Add("system", openCodeFailure && recoverConnection
+                    ? "**OpenCode interrupted this turn.** Reconnecting to the same session without resending the request.\n\n" + error.Message
+                    : recoverConnection ? "**Connection interrupted.** Waiting to reconnect and restore this session.\n\n" + error.Message
+                    : "**Could not complete the turn.**\n\n" + error.Message + "\n\n" + (help ?? $"Check the {AgentProviders.Get(chat.Provider).Name} adapter command and authentication in this workspace’s environment."));
             // Keep failed input available to retry, including attachments.
             if (!IsRecovering) RestoreInput(text, attachments);
         }
@@ -716,6 +722,13 @@ public sealed partial class ChatRuntime(Chat chat, Workspace workspace, Store st
                 if (token.IsCancellationRequested) return;
                 if (installation is not null) { ShowInstallation(); return; }
                 if (chat.NeedsLogin) { chat.Status = "Interrupted — sign in to resume"; return; }
+                // The failure can occur after OpenCode ran tools or before it saved the prompt.
+                // Reconnect once (with bounded connection retries), then let the user decide how to resume.
+                if (input.RequiresManualResume)
+                {
+                    if (IsConnected) chat.Status = "Interrupted — resume required";
+                    return;
+                }
                 if (IsConnected)
                 {
                     // Network recovery continues an already-authorized live Codex turn.
@@ -775,8 +788,9 @@ public sealed partial class ChatRuntime(Chat chat, Workspace workspace, Store st
         if (update.TryGetProperty("sessionUpdate", out var configKind) && configKind.GetString() == "config_option_update")
         {
             if (chat.Provider == AgentProvider.Pi && update.TryGetProperty("_meta", out var configMeta) && configMeta.ValueKind == JsonValueKind.Object &&
-                configMeta.TryGetProperty("vibeHarderPiSpeed", out var speed) && speed.ValueKind == JsonValueKind.String && speed.GetString() is "on" or "off")
-                store.Setting(ChatConfigKey(PiFastMode.Option), speed.GetString()!);
+                configMeta.TryGetProperty("vibeHarderPiOption", out var selection) && selection.ValueKind == JsonValueKind.Object &&
+                SubagentInfo.Text(selection, "id") is { } option && PiFastMode.IsChatOption(option) && SubagentInfo.Text(selection, "value") is "on" or "off")
+                store.Setting(ChatConfigKey(option), SubagentInfo.Text(selection, "value")!);
             Configure(update);
             if (connected && !loading && !reconnecting && !IsConfiguring) _ = RestoreConfiguration();
             return;
@@ -856,7 +870,7 @@ public sealed partial class ChatRuntime(Chat chat, Workspace workspace, Store st
     private async Task DisposeCore()
     {
         DisconnectSubagents();
-        idleTimer?.Stop(); lifetime.Cancel();
+        SharedAgentIdleMonitor.Remove(this); lifetime.Cancel();
         var previous = client; client = null; connected = false;
         var tasks = new[] { previous?.DisposeAsync().AsTask(), idleShutdown, activeTask, steeringTask, reconnectTask, recoveryTask, WaitForHistoryShutdown() }.OfType<Task>();
         await Task.WhenAll(tasks);

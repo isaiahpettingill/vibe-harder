@@ -26,6 +26,7 @@ public sealed record AgentInstallation(string Message, string Url)
     {
         var binary = Regex.Escape(name) + @"(?:\.exe|\.cmd)?";
         var pattern = @"(?im)(?:\b" + binary + @"\b['""` ]*:\s*(?:command not found|not found|No such file or directory)|command not found:\s*" + binary + @"\b|spawn\s+" + binary + @"\s+ENOENT|['""`]?" + binary + @"['""`]?\s+is not recognized|The term\s+['""`]" + binary + @"['""`].*not recognized|(?:cannot find|could not find|unable to find)\s+(?:the\s+)?" + binary + @"\s+(?:executable|binary))";
-        return Regex.IsMatch(text, pattern, RegexOptions.CultureInvariant, TimeSpan.FromMilliseconds(100));
+        try { return Regex.IsMatch(text, pattern, RegexOptions.CultureInvariant | RegexOptions.NonBacktracking, TimeSpan.FromMilliseconds(100)); }
+        catch (RegexMatchTimeoutException) { return false; }
     }
 }

@@ -118,7 +118,7 @@ public sealed partial class RemoteView : UserControl, IDisposable
     private bool busy, sending, preparing;
     private bool advancingQueue;
     private ListBox slashCommands => chatComposer.SlashCommands;
-    private SlashCommand[] availableCommands = [];
+    private IReadOnlyList<SlashCommand> availableCommands = [];
     private void UpdateSlashCommands()
     {
         var matches = SlashCommand.Match(availableCommands, composer.Text ?? "");
@@ -642,9 +642,7 @@ public sealed partial class RemoteView : UserControl, IDisposable
                 UpdateRemoteQueue(result);
                 UpdateIndicators(result);
                 timer.Interval = TimeSpan.FromMilliseconds(busy || preparing ? 250 : 2000);
-                var commands = result["commandOptions"] is JsonArray detailed
-                    ? detailed.Select(c => new SlashCommand(c!["name"]!.GetValue<string>(), c["description"]?.GetValue<string>() ?? "", c["hint"]?.GetValue<string>())).ToArray()
-                    : result["commands"]?.AsArray().Select(c => new SlashCommand(c!.GetValue<string>().TrimStart('/'), "", null)).ToArray() ?? [];
+                var commands = SlashCommand.ReadRemote(result);
                 if (!commands.SequenceEqual(availableCommands)) { availableCommands = commands; UpdateSlashCommands(); }
                 navigation.Update();
                 remoteRecentModels = result["recentModels"]?.AsArray().Select(v => v!.GetValue<string>()).ToArray() ?? [];

@@ -8,8 +8,12 @@ const { createInterface } = require('node:readline');
 const { Readable } = require('node:stream');
 const { pipeline } = require('node:stream/promises');
 
-const configId = 'fast-mode';
-const command = { name: 'fast', description: 'Set or check OpenAI priority speed: on, off, status' };
+const modes = [
+    { id: 'fast-mode', command: 'fast', name: 'Speed', category: 'speed', on: 'Fast', off: 'Standard',
+        supported: 'supported', enabled: 'enabled', description: 'Set or check OpenAI priority speed: on, off, status' },
+    { id: 'persistent-thinking', command: 'persistent', name: 'Persistent thinking', category: 'thought_level', on: 'Persistent', off: 'Off',
+        supported: 'supportsPersistent', enabled: 'persistent', description: 'Set or check Astra persistent thinking: on, off, status' }
+];
 const sessionStarts = new Set(['session/new', 'session/load', 'session/resume', 'session/fork']);
 const adapter = (process.env.PATH ?? '').split(path.delimiter)
     .filter(bin => path.isAbsolute(bin) && path.basename(bin) === '.bin')
@@ -49,9 +53,9 @@ function launch() {
     if (token) relay(child, directory, token);
 }
 
-function control(port, token, args) {
+function control(port, token, mode, args) {
     return new Promise((resolve, reject) => {
-        const req = http.request({ host: '127.0.0.1', port, agent: false, method: 'POST', path: '/' + encodeURIComponent(args),
+        const req = http.request({ host: '127.0.0.1', port, agent: false, method: 'POST', path: `/${mode}/${encodeURIComponent(args)}`,
             headers: { authorization: `Bearer ${token}`, 'x-vh-deadline': String(Date.now() + 5000) }, signal: AbortSignal.timeout(5000) }, res => {
             let data = '';
             res.setEncoding('utf8');
@@ -70,6 +74,7 @@ function control(port, token, args) {
 function relay(child, stateDirectory, token) {
     const pending = new Map();
     const sessions = new Map();
+    const catalogs = new Map();
     const emit = packet => process.stdout.write(JSON.stringify(packet) + '\n');
     const update = (sessionId, update) => emit({ jsonrpc: '2.0', method: 'session/update', params: { sessionId, update } });
     const reply = (id, result) => emit({ jsonrpc: '2.0', id, result });
@@ -82,73 +87,95 @@ function relay(child, stateDirectory, token) {
         } catch { /* A Pi without the extension still works normally. */ }
     }
     function decorate(sessionId, options) {
-        if (options.some(option => option.id === configId)) return options;
         const state = readState(sessionId);
         const model = options.find(option => option.category === 'model' || option.id === 'model')?.currentValue;
-        if (!state?.supported || !/^(openai-codex|openai)\//.test(model ?? '')) return options;
-        return [...options, {
-            id: configId, name: 'Speed', category: 'speed', type: 'select', currentValue: state.enabled ? 'on' : 'off',
-            options: [{ value: 'off', name: 'Standard' }, { value: 'on', name: 'Fast' }]
-        }];
+        if (!state || !/^(openai-codex|openai)\//.test(model ?? '')) return options;
+        const additions = modes.filter(mode => state[mode.supported] && !options.some(option => option.id === mode.id))
+            .map(mode => ({ id: mode.id, name: mode.name, category: mode.category, type: 'select', currentValue: state[mode.enabled] ? 'on' : 'off',
+                options: [{ value: 'off', name: mode.off }, { value: 'on', name: mode.on }] }));
+        return additions.length ? [...options, ...additions] : options;
     }
-    const selection = options => options?.find(option => option.id === configId)?.currentValue;
+    const selection = (options, mode) => options?.find(option => option.id === mode.id)?.currentValue;
     async function incoming(packet) {
         const params = packet?.params;
         const sessionId = params?.sessionId;
         const options = sessions.get(sessionId);
         const blocks = Array.isArray(params?.prompt) ? params.prompt : [];
-        const slash = blocks.find(block => block?.type === 'text' && typeof block.text === 'string' && /^\/fast(?:\s|$)/.test(block.text.trim()));
+        const slash = blocks.map(block => block?.type === 'text' && typeof block.text === 'string' && /^\/(fast|persistent)(?:\s|$)/.exec(block.text.trim()))
+            .find(Boolean);
         const state = readState(sessionId);
-        if (slash && ['session/prompt', '_session/steering'].includes(packet.method) && (!options || !state)) {
-            error(packet.id, -32602, 'Pi Fast mode is unavailable for this session.');
+        const mode = modes.find(item => item.id === params?.configId || item.command === slash?.[1]);
+        const setting = packet?.method === 'session/set_config_option';
+        const prompting = ['session/prompt', '_session/steering'].includes(packet?.method);
+        if (mode && (prompting || setting) && (!options || !state) && !selection(options, mode)) {
+            error(packet.id, -32602, `Pi ${mode.name} is unavailable for this session.`);
             return false;
         }
         if (sessionStarts.has(packet?.method) || packet?.method === 'session/set_config_option' ||
             packet?.method === 'session/set_model' || packet?.method === 'session/set_mode') pending.set(packet.id, sessionId ?? null);
-        if (!options || options.some(option => option.id === configId)) return packet;
+        if (!options || !mode || selection(options, mode) !== undefined) return packet;
         const credential = () => createHmac('sha256', token).update(sessionId).digest('base64url');
-        if (packet.method === 'session/set_config_option' && params.configId === configId) {
-            if (!['on', 'off'].includes(params.value) || selection(decorate(sessionId, options)) === undefined)
-                error(packet.id, -32602, 'Pi Fast mode is unavailable for this session or selection.');
+        const sendControl = args => control(state.port, credential(), mode.command, args);
+        if (setting) {
+            if (!['on', 'off'].includes(params.value) || selection(decorate(sessionId, options), mode) === undefined)
+                error(packet.id, -32602, `Pi ${mode.name} is unavailable for this session or selection.`);
             else {
                 try {
-                    await control(state.port, credential(), params.value);
+                    await sendControl(params.value);
                     const configOptions = decorate(sessionId, options);
-                    if (selection(configOptions) === params.value) reply(packet.id, { configOptions });
-                    else error(packet.id, -32603, 'Pi did not accept the speed selection.');
-                } catch { error(packet.id, -32603, 'Unable to change Pi Speed.'); }
+                    if (selection(configOptions, mode) === params.value) reply(packet.id, { configOptions });
+                    else error(packet.id, -32603, 'Pi did not accept the selection.');
+                } catch { error(packet.id, -32603, `Unable to change Pi ${mode.name}.`); }
             }
             pending.delete(packet.id);
             return false;
         }
-        if (state && slash && ['session/prompt', '_session/steering'].includes(packet.method)) {
+        if (state && slash && prompting) {
             if (packet.method !== 'session/prompt' || blocks.length !== 1) {
-                error(packet.id, -32602, 'Send /fast on its own, without attachments or steering.');
+                error(packet.id, -32602, `Send /${mode.command} on its own, without attachments or steering.`);
                 return false;
             }
-            const args = slash.text.trim().slice('/fast'.length).trim();
+            const args = blocks[0].text.trim().slice(mode.command.length + 1).trim();
             try {
-                const before = selection(decorate(sessionId, options));
-                const { message } = await control(state.port, credential(), args);
+                const before = selection(decorate(sessionId, options), mode);
+                const { message } = await sendControl(args);
                 update(sessionId, { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: message } });
                 const configOptions = decorate(sessionId, options);
-                if (selection(configOptions) !== before) update(sessionId, { sessionUpdate: 'config_option_update', configOptions,
-                    _meta: { vibeHarderPiSpeed: selection(configOptions) } });
+                const value = selection(configOptions, mode);
+                if (value !== before) update(sessionId, { sessionUpdate: 'config_option_update', configOptions,
+                    _meta: { vibeHarderPiOption: { id: mode.id, value } } });
                 reply(packet.id, { stopReason: 'end_turn', _meta: { vibeHarderPiSpeedControl: true } });
-            } catch { error(packet.id, -32603, 'Unable to change Pi Speed.'); }
+            } catch { error(packet.id, -32603, `Unable to change Pi ${mode.name}.`); }
             return false;
         }
         return packet;
     }
+    function commandsFor(sessionId, catalog) {
+        const state = readState(sessionId);
+        const additions = modes.filter(mode => state && (mode.command === 'fast' || state[mode.supported]) && selection(sessions.get(sessionId), mode) === undefined);
+        catalog.signature = additions.map(mode => mode.command).join(',');
+        return [...catalog.commands.filter(item => !additions.some(mode => mode.command === item.name)),
+            ...additions.map(mode => ({ name: mode.command, description: mode.description }))];
+    }
+    function refreshCommands(sessionId) {
+        const catalog = catalogs.get(sessionId);
+        if (!catalog) return;
+        const previous = catalog.signature;
+        const availableCommands = commandsFor(sessionId, catalog);
+        if (catalog.signature !== previous) update(sessionId, { sessionUpdate: 'available_commands_update', availableCommands });
+    }
     function outgoing(packet) {
         if (packet?.method === 'session/update') {
             const { update, sessionId } = packet.params ?? {};
-            if (update?.sessionUpdate === 'available_commands_update' && Array.isArray(update.availableCommands) &&
-                readState(sessionId) && !sessions.get(sessionId)?.some(option => option.id === configId))
-                update.availableCommands = [...update.availableCommands.filter(item => item.name !== 'fast'), command];
+            if (update?.sessionUpdate === 'available_commands_update' && Array.isArray(update.availableCommands)) {
+                const catalog = { commands: update.availableCommands, signature: '' };
+                catalogs.set(sessionId, catalog);
+                update.availableCommands = commandsFor(sessionId, catalog);
+            }
             if (typeof sessionId === 'string' && Array.isArray(update?.configOptions)) {
                 sessions.set(sessionId, update.configOptions);
                 update.configOptions = decorate(sessionId, update.configOptions);
+                refreshCommands(sessionId);
             }
         } else if (packet && !packet.method && pending.has(packet.id)) {
             const sessionId = packet.result?.sessionId ?? pending.get(packet.id);
@@ -156,6 +183,7 @@ function relay(child, stateDirectory, token) {
             if (typeof sessionId === 'string' && Array.isArray(packet.result?.configOptions)) {
                 sessions.set(sessionId, packet.result.configOptions);
                 packet.result.configOptions = decorate(sessionId, packet.result.configOptions);
+                refreshCommands(sessionId);
             }
         }
         return packet;

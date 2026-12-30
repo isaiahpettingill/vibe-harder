@@ -81,9 +81,8 @@ public sealed partial class RemoteView
         configs.Children.Clear(); optionRows.Children.Clear();
         var provider = Enum.TryParse<AgentProvider>(result["provider"]?.GetValue<string>(), out var parsed) ? parsed : (AgentProvider?)null;
         var summary = new List<string>();
-        foreach (var config in result["config"]!.AsArray())
+        foreach (var option in SessionConfig.ReadRemote(result))
         {
-            var option = new SessionConfig(config!["id"]!.GetValue<string>(), config["name"]!.GetValue<string>(), "select", config["current"]!.GetValue<string>(), config["values"]!.AsArray().Select(v => new SessionValue(v!["value"]!.GetValue<string>(), v["name"]!.GetValue<string>())).ToArray());
             summary.Add(option.Values.FirstOrDefault(v => v.Value == option.Current)?.Name ?? option.Current);
             Task Choose(string value) => Call(new() { ["method"] = "config", ["chatId"] = id, ["configId"] = option.Id, ["value"] = value });
             if (option.Id == VtCodeLaunch.AuthenticationOption)
@@ -96,7 +95,7 @@ public sealed partial class RemoteView
             {
                 var picker = new Button { Content = new OptionContent(option, provider), FontSize = compact ? 14 : 11, MinHeight = compact ? 44 : 24, Padding = new Thickness(compact ? 8 : 4), HorizontalAlignment = compact ? HorizontalAlignment.Stretch : HorizontalAlignment.Left };
                 ToolTip.SetTip(picker, option.Name);
-                picker.Flyout = ModelPicker.Create(option, result["recentModels"]?.AsArray().Select(v => v!.GetValue<string>()).ToArray() ?? [], Choose, () => remoteRecentModels, () => Bounds.Width >= 720 && !OperatingSystem.IsAndroid());
+                picker.Flyout = ModelPicker.Create(option, remoteRecentModels, Choose, () => remoteRecentModels, () => Bounds.Width >= 720 && !OperatingSystem.IsAndroid());
                 if (compact) optionRows.Children.Add(OptionRow(option.Name, picker)); else configs.Children.Add(picker);
                 continue;
             }

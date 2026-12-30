@@ -6,6 +6,24 @@ public class SessionConfigTests
 {
     public static TheoryData<AgentProvider> Providers => new(AgentProviders.All.Select(p => p.Provider));
 
+    [Trait("Category", "CI")]
+    [Theory]
+    [InlineData("large", "large", true)]
+    [InlineData("large", "different", false)]
+    public void ChatsShareIdenticalCatalogsWithoutSharingSelections(string firstChoice, string secondChoice, bool shared)
+    {
+        static SessionConfig Read(string selected, string other) => Assert.Single(SessionConfig.Read(System.Text.Json.JsonSerializer.SerializeToElement(new
+        {
+            configOptions = new[] { new { id = "model", name = "Model", type = "select", currentValue = selected,
+                options = new[] { new { value = "small", name = "Small" }, new { value = other, name = other } } } }
+        })));
+        var first = Read("small", firstChoice);
+        var second = Read(secondChoice, secondChoice);
+        Assert.Equal(shared, ReferenceEquals(first.Values, second.Values));
+        Assert.Equal("small", first.Current);
+        Assert.Equal(secondChoice, second.Current);
+    }
+
     [AvaloniaTheory]
     [InlineData("chat")]
     [InlineData("workspace")]

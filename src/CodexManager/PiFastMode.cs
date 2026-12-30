@@ -7,11 +7,14 @@ namespace CodexManager;
 internal static partial class PiFastMode
 {
     internal const string Option = "fast-mode";
+    internal const string PersistentOption = "persistent-thinking";
     private const string Bridge = "pi-fast-acp.cjs";
     private const string Extension = "pi-fast-extension.mjs";
 
     internal static bool IsManaged(string command) => ManagedCommand().IsMatch(command);
-    internal static bool IsFastCommand(string text) => FastCommand().IsMatch(text);
+    internal static bool IsChatOption(string? id) => id is Option or PersistentOption;
+    internal static string? CommandOption(string text) => ControlCommand().Match(text).Groups[1].Value switch
+    { "fast" => Option, "persistent" => PersistentOption, _ => null };
 
     internal static ProcessStartInfo Start(Workspace workspace, string command, Dictionary<string, string>? environment, string? profile)
     {
@@ -23,6 +26,7 @@ internal static partial class PiFastMode
         {
             var directory = Path.Combine(profile ?? Store.DataDirectory, "pi-fast-mode");
             Directory.CreateDirectory(directory);
+            Install(directory, "pi-astra-persistent.mjs");
             Install(directory, Extension);
             var bridge = Install(directory, Bridge);
             var package = $"npx -y {match.Groups["offline"].Value}--package=pi-acp@{version} -- node ";
@@ -56,6 +60,6 @@ internal static partial class PiFastMode
 
     [GeneratedRegex(@"^npx -y (?<offline>--prefer-offline )?pi-acp@(?<version>latest|\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?)$")]
     private static partial Regex ManagedCommand();
-    [GeneratedRegex(@"^\s*/fast(?:\s|$)")]
-    private static partial Regex FastCommand();
+    [GeneratedRegex(@"^\s*/(fast|persistent)(?:\s|$)")]
+    private static partial Regex ControlCommand();
 }

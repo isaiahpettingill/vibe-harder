@@ -1,5 +1,6 @@
 using Avalonia.Headless.XUnit;
 using Microsoft.Data.Sqlite;
+using System.Text.Json;
 
 namespace CodexManager.Tests;
 
@@ -112,6 +113,62 @@ public class AutomaticRecoveryTests
         // The request is kept as the chat's draft rather than lost.
         Assert.Equal("finish the migration", saved.Chats().Single(c => c.Id == chatId).Draft);
     }
+    [Trait("Category", "CI")]
+    [Theory]
+    [InlineData(AgentProvider.OpenCode, "Failed to execute statement", null, true)]
+    [InlineData(AgentProvider.OpenCode, "Could not execute statement", null, true)]
+    [InlineData(AgentProvider.OpenCode, "Internal error", "SQLITE_BUSY", true)]
+    [InlineData(AgentProvider.OpenCode, "Internal error", "RegexMatchTimeoutException", true)]
+    [InlineData(AgentProvider.OpenCode, "Failed to execute statement", "SQLITE_FULL", false)]
+    [InlineData(AgentProvider.OpenCode, "Failed to execute statement", "SQLITE_CORRUPT", false)]
+    [InlineData(AgentProvider.OpenCode, "Failed to execute statement", "refresh token expired", false)]
+    [InlineData(AgentProvider.OpenCode, "Invalid regular expression", null, false)]
+    [InlineData(AgentProvider.Codex, "Failed to execute statement", null, false)]
+    public void OpenCodeReconnectsOnlyForMatchingProviderFailures(AgentProvider provider, string message, string? reason, bool recover)
+    {
+        var error = new AcpException(JsonSerializer.SerializeToElement(new { code = -32603, message, data = new { cause = new { reason } } }));
+        Assert.Equal(recover, OpenCodeRecovery.CanReconnect(provider, error));
+    }
+
+    [Trait("Category", "Integration")]
+    [AvaloniaTheory]
+    [InlineData("sqlite", false)]
+    [InlineData("regex", true)]
+    public async Task OpenCodeReconnectsWithoutReplayingOrAdvancingTheQueue(string fault, bool autoResume)
+    {
+        var directory = Directory.CreateTempSubdirectory("opencode-recovery-").FullName;
+        using var store = new Store(directory);
+        store.Setting("autoResume", autoResume ? "1" : "0");
+        var workspace = new Workspace("w", "Recovery", directory); store.Save(workspace);
+        var chat = new Chat { WorkspaceId = "w", Provider = AgentProvider.OpenCode }; store.Save(chat);
+        var prompts = Path.Combine(directory, "prompts.log");
+        var loads = Path.Combine(directory, "loads.log");
+        var command = $"node \"{Path.Combine(AppContext.BaseDirectory, "fake-acp.mjs")}\" --opencode-fault={fault} \"--prompt-log={prompts}\" \"--load-log={loads}\"";
+        await using var runtime = new ChatRuntime(chat, workspace, store, command);
+        var attachment = new Attachment("details.txt", "text/plain", "aW5wdXQ=");
+        var next = new PendingInput("Queued next request", []);
+        var sending = runtime.Send("OpenCode request", [attachment]);
+        runtime.Queue(next);
+        await sending;
+        using var limit = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
+        limit.CancelAfter(TimeSpan.FromSeconds(20));
+        while (!File.Exists(loads) || runtime.IsRecovering || !runtime.IsConnected) await Task.Delay(25, limit.Token);
+        Assert.Equal(chat.SessionId, Assert.Single(File.ReadAllLines(loads)));
+        Assert.Contains("OpenCode request", Assert.Single(File.ReadAllLines(prompts)));
+        Assert.Equal(next.Text, Assert.Single(chat.QueuedInputs).Text);
+        Assert.Equal("OpenCode request", chat.InterruptedInput?.Text);
+        Assert.Equal(attachment, Assert.Single(chat.InterruptedInput!.Attachments));
+        var saved = store.Chats().Single().InterruptedInput!;
+        Assert.True(saved.RequiresManualResume);
+        Assert.Equal(attachment, Assert.Single(saved.Attachments));
+        await runtime.Reconnect();
+        Assert.Single(File.ReadAllLines(prompts));
+        Assert.Single(chat.QueuedInputs);
+        Assert.Contains(chat.Messages, message => message.ToolId == "already-ran");
+        Assert.Contains(chat.Messages, message => message.Role == "assistant" && message.Text == "Partial response before the fault");
+        Assert.Equal("OpenCode request", chat.Draft);
+    }
+
     [Trait("Category", "CI")]
     [Fact]
     public void JournalRecoversMissingDatabaseMarkerAndDatabaseRecoversBrokenJournal()

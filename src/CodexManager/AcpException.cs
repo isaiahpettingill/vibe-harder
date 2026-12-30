@@ -6,6 +6,7 @@ public sealed class AcpException(JsonElement error) : IOException(Describe(error
 {
     public int Code { get; } = error.TryGetProperty("code", out var code) && code.TryGetInt32(out var value) ? value : 0;
     public bool AuthenticationRequired { get; } = HasAuthenticationError(error);
+    internal JsonElement Error { get; } = error.Clone();
     private static bool HasAuthenticationError(JsonElement value, int depth = 0)
     {
         if (depth > 5) return false;

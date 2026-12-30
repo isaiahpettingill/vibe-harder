@@ -1,4 +1,5 @@
 using System.Text.Json;
+using System.Text.Json.Nodes;
 
 namespace CodexManager;
 
@@ -23,15 +24,19 @@ public sealed record SessionConfig(string Id, string Name, string Kind, string C
                     values = values.Select(v => v.Value == pick ? v with { Name = v.Name + " (recommended)" } : v).ToArray();
                 var currentValue = config.GetProperty("currentValue");
                 var current = kind == "boolean" ? (currentValue.GetBoolean() ? "true" : "false") : currentValue.GetString()!;
-                result.Add(new(config.GetProperty("id").GetString()!, config.GetProperty("name").GetString()!, kind, current, values));
+                result.Add(new(config.GetProperty("id").GetString()!, config.GetProperty("name").GetString()!, kind, current, SharedCatalog<SessionValue>.Get(values)));
             }
             return result;
         }
         foreach (var (key, kind, current, options, value) in new[] { ("models", "model", "currentModelId", "availableModels", "modelId"), ("modes", "mode", "currentModeId", "availableModes", "id") })
             if (response.TryGetProperty(key, out var group) && group.TryGetProperty(options, out var choices))
-                result.Add(new(kind, kind == "model" ? "Model" : "Mode", kind, group.GetProperty(current).GetString()!, choices.EnumerateArray().Select(c => new SessionValue(c.GetProperty(value).GetString()!, c.GetProperty("name").GetString()!)).ToArray()));
+                result.Add(new(kind, kind == "model" ? "Model" : "Mode", kind, group.GetProperty(current).GetString()!, SharedCatalog<SessionValue>.Get(choices.EnumerateArray().Select(c => new SessionValue(c.GetProperty(value).GetString()!, c.GetProperty("name").GetString()!)))));
         return result;
     }
+    internal static IReadOnlyList<SessionConfig> ReadRemote(JsonNode result) => result["config"]?.AsArray().Select(c => new SessionConfig(
+        c!["id"]!.GetValue<string>(), c["name"]!.GetValue<string>(), c["kind"]?.GetValue<string>() ?? "select", c["current"]!.GetValue<string>(),
+        SharedCatalog<SessionValue>.Get(c["values"]!.AsArray().Select(v => new SessionValue(v!["value"]!.GetValue<string>(), v["name"]!.GetValue<string>()))))).ToArray() ?? [];
+
     private static IEnumerable<SessionValue> ReadValues(JsonElement options)
     {
         foreach (var value in options.EnumerateArray())

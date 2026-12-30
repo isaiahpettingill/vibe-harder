@@ -2,6 +2,7 @@ import {createInterface} from 'node:readline';
 import {appendFileSync, existsSync, writeFileSync} from 'node:fs';
 const recoveryFile = process.argv.find(a=>a.startsWith('--recovery='))?.slice(11);
 const startupLog = process.argv.find(a=>a.startsWith('--startup-log='))?.slice(14);
+const openCodeFault = process.argv.find(a=>a.startsWith('--opencode-fault='))?.slice(17);
 if (startupLog) appendFileSync(startupLog, 'started\n');
 if (process.argv.includes('--startup-failure') && recoveryFile && !existsSync(recoveryFile)) { writeFileSync(recoveryFile,'startup\n'); process.exit(3); }
 const emit = value => process.stdout.write(JSON.stringify(value)+'\n');
@@ -66,12 +67,20 @@ createInterface({input:process.stdin}).on('line',line=>{
    if(m.params.sessionId==='missing-empty') { emit({jsonrpc:'2.0',id:m.id,error:{code:-32603,message:'Internal error',data:{details:'no rollout found for thread id missing-empty'}}}); break; }
    if(m.params.sessionId==='missing-short') { emit({jsonrpc:'2.0',id:m.id,error:{code:-32603,message:'Internal error',data:{details:'no rollout'}}}); break; }
    if(recoveryFile) appendFileSync(recoveryFile,'loaded\n');
+   const loadLog=process.argv.find(a=>a.startsWith('--load-log='))?.slice(11);
+   if(loadLog) appendFileSync(loadLog,activeSession+'\n');
    if (m.params.sessionId==='imported-session') {
     emit({jsonrpc:'2.0',method:'session/update',params:{sessionId:m.params.sessionId,update:{sessionUpdate:'user_message_chunk',content:{type:'text',text:'Earlier question'}}}});
     update('Earlier ');update('answer');
    } else update('REPLAY SHOULD NOT DUPLICATE');
    response(m.id,process.argv.includes('--config')?{configOptions}:{});break;
   case 'session/prompt':
+   if(openCodeFault && m.params.prompt[0]?.text==='OpenCode request') {
+    emit({jsonrpc:'2.0',method:'session/update',params:{sessionId:activeSession,update:{sessionUpdate:'tool_call',toolCallId:'already-ran',title:'Command already ran',status:'completed'}}});
+    update('Partial response before the fault');
+    const data=openCodeFault==='sqlite' ? {details:'Failed to execute statement'} : {error:{cause:{message:'Regular expression matching timed out'}}};
+    emit({jsonrpc:'2.0',id:m.id,error:{code:-32603,message:'Internal error',data}});break;
+   }
    if(m.params.prompt[0]?.text?.startsWith('tool-image:')) {
     const data = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVQIHWP4z8DwHwAFgAI/ScLbtAAAAABJRU5ErkJggg==';
     const image = {type:'image', mimeType:'image/png', data};
