@@ -122,6 +122,31 @@ public class ChatPresentationTests
     }
 
     [AvaloniaTheory]
+    [InlineData("Alpha", "Alpha", "Alpha", "<tr><td><p")]
+    [InlineData("Alpha", "12", "Alpha\t12", "</td><td>")]
+    [InlineData("Alpha", "7", "Alpha\t12\nBeta\t7", "</tr><tr>")]
+    public async Task DraggingTableCellsCopiesOnlyTheirText(string from, string to, string expected, string html)
+    {
+        var view = new ChatMarkdown { Text = "Intro paragraph.\n\n| Name | Score |\n| --- | --- |\n| Alpha | 12 |\n| Beta | 7 |\n\nAfter." };
+        var window = new Window { Content = view, Width = 700, Height = 400 }; window.Show();
+        try
+        {
+            await Task.Delay(150, TestContext.Current.CancellationToken); window.UpdateLayout();
+            CTextBlock Cell(string text) => view.GetVisualDescendants().OfType<CTextBlock>().First(b => b.Text == text);
+            var start = Cell(from).TranslatePoint(new Point(0, 2), window)!.Value;
+            var last = Cell(to);
+            var end = last.TranslatePoint(new Point(last.Bounds.Width, last.Bounds.Height - 2), window)!.Value;
+            window.MouseDown(start, MouseButton.Left); window.MouseMove(end); window.MouseUp(end, MouseButton.Left);
+            await view.Copy(true);
+            using var data = await window.Clipboard!.TryGetDataAsync();
+            Assert.Equal(expected, await data!.TryGetTextAsync());
+            var htmlFormat = DataFormat.CreateBytesPlatformFormat(OperatingSystem.IsWindows() ? "HTML Format" : OperatingSystem.IsMacOS() ? "public.html" : "text/html");
+            Assert.Contains(html, Encoding.UTF8.GetString((await data.TryGetValueAsync(htmlFormat))!));
+        }
+        finally { window.Close(); }
+    }
+
+    [AvaloniaTheory]
     [InlineData(400, "Name | Score\r\n:--- | ---:\r\n**A** | a\\|b   ")]
     [InlineData(850, "> | Name | Score |\n> | :--- | ---: |\n> | `A` | [link](https://example.invalid) |")]
     public async Task EachTableCopiesOnlyItsOriginalMarkdown(int width, string first)

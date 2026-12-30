@@ -168,9 +168,10 @@ public sealed class ChatMarkdownEngine : IMarkdownEngine2
         return new CopyableTable(headers.ToArray(), rows.ToArray(), markdown[start..end]);
     }
 
-    private sealed class CopyableTable(TableCellElement[][] headers, TableCellElement[][] rows, string source)
+    internal sealed class CopyableTable(TableCellElement[][] headers, TableCellElement[][] rows, string source)
         : TableBlockElement(headers, rows, [], true)
     {
+        internal TableCellElement[][] Rows { get; } = [.. headers, .. rows];
         private Control? control;
         public override Control Control => control ??= Build();
 
@@ -185,6 +186,21 @@ public sealed class ChatMarkdownEngine : IMarkdownEngine2
             var panel = new Grid { RowDefinitions = new("Auto,Auto"), Children = { copy, table } };
             Grid.SetRow(table, 1);
             return panel;
+        }
+
+        // The base table writes a tab or newline for every cell, selected or not, so
+        // copying one cell brought the whole grid's separators. Copy only selected cells.
+        public override void ConstructSelectedText(StringBuilder builder)
+        {
+            var lines = Rows.Select(row => string.Join('\t', row.Select(SelectedText).Where(text => text.Length > 0)))
+                .Where(line => line.Length > 0);
+            builder.Append(string.Join('\n', lines));
+        }
+        private static string SelectedText(TableCellElement cell)
+        {
+            var text = new StringBuilder();
+            cell.ConstructSelectedText(text);
+            return text.ToString().Trim();
         }
     }
     private CInline[] Inlines(ContainerInline? container, List<(string Url, string Alt)>? images = null, bool insideLink = false)

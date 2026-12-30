@@ -532,6 +532,12 @@ public sealed class ChatMarkdown : MarkdownScrollViewer
             var text = selection ? code.Block.GetSelectedText() : code.Text;
             return text.Length == 0 ? "" : "<pre><code>" + Encode(text) + "</code></pre>";
         }
+        if (element is ChatMarkdownEngine.CopyableTable table)
+        {
+            var rows = string.Concat(table.Rows.Select(row => string.Concat(row.Select(cell => Html(cell, selection, selected))))
+                .Where(row => row.Length > 0).Select(row => "<tr>" + row + "</tr>"));
+            return rows.Length == 0 ? "" : "<table>" + rows + "</table>";
+        }
         var body = string.Concat(element.Children.Select(c => Html(c, selection, selected)));
         var tag = element is TableBlockElement ? "table" : element.GetType().Name switch { "TableCellElement" => "td", "ListBlockElement" => "ul", "ListItemElement" => "li", "BlockquoteElement" => "blockquote", _ => "div" };
         return body.Length == 0 ? "" : $"<{tag}>{body}</{tag}>";
