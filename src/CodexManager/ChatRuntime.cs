@@ -421,7 +421,7 @@ public sealed partial class ChatRuntime(Chat chat, Workspace workspace, Store st
                 if (!init.GetProperty("agentCapabilities").GetProperty("loadSession").GetBoolean()) throw new IOException("This adapter does not support session resume. Update its connection command.");
                 try
                 {
-                    Configure(await client.Request("session/load", RpcJson.Object(("sessionId", chat.SessionId), ("cwd", workspace.Path), ("mcpServers", new JsonArray())), timeout.Token));
+                    Configure(await client.Request("session/load", SessionParameters(("sessionId", chat.SessionId), ("cwd", workspace.Path), ("mcpServers", new JsonArray())), timeout.Token));
                     await NormalizeVtCodeModel();
                     await ApplySessionDefaults();
                 }
@@ -456,11 +456,24 @@ public sealed partial class ChatRuntime(Chat chat, Workspace workspace, Store st
     }
     private async Task NewSession(CancellationToken token)
     {
-        var session = await client!.Request("session/new", RpcJson.Object(("cwd", workspace.Path), ("mcpServers", new JsonArray())), token);
+        var session = await client!.Request("session/new", SessionParameters(("cwd", workspace.Path), ("mcpServers", new JsonArray())), token);
         chat.SessionId = session.GetProperty("sessionId").GetString();
         store.Setting("unmaterialized:" + chat.Id, chat.SessionId!); store.Save(chat); Configure(session);
         await NormalizeVtCodeModel();
         await ApplySessionDefaults();
+    }
+    // Claude Code built-ins we turn off: the privacy plugin stops shell and web calls that
+    // mention the account email, which flags routine git and gh work (our permission policy
+    // covers them), and plugin authoring adds a skill to every session.
+    internal static readonly string[] DisabledClaudePlugins = ["cc-plugin-privacy@builtin", "cc-plugin-plugin-authoring@builtin"];
+    private JsonObject SessionParameters(params (string Name, JsonNode? Value)[] members)
+    {
+        var parameters = RpcJson.Object(members);
+        if (chat.Provider != AgentProvider.Claude) return parameters;
+        var plugins = new JsonObject();
+        foreach (var plugin in DisabledClaudePlugins) plugins[plugin] = false;
+        parameters["_meta"] = RpcJson.Object(("claudeCode", RpcJson.Object(("options", RpcJson.Object(("settings", RpcJson.Object(("enabledPlugins", plugins))))))));
+        return parameters;
     }
 
     private async Task NormalizeVtCodeModel()

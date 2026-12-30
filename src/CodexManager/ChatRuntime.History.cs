@@ -99,7 +99,7 @@ public sealed partial class ChatRuntime
             candidate = new Chat { WorkspaceId = chat.WorkspaceId, Provider = chat.Provider, Title = chat.Title + " (fork)", RetainHistory = true };
             if (!empty)
             {
-                var parameters = RpcJson.Object(("sessionId", chat.SessionId), ("cwd", workspace.Path), ("mcpServers", new JsonArray()));
+                var parameters = SessionParameters(("sessionId", chat.SessionId), ("cwd", workspace.Path), ("mcpServers", new JsonArray()));
                 if (point is not null)
                 {
                     var occurrence = 0; int? cursor = null;
@@ -110,11 +110,13 @@ public sealed partial class ChatRuntime
                         if (page.Length == 0 || page[^1].Sequence >= point.Sequence) break;
                         cursor = page[^1].Sequence;
                     } while (true);
-                    parameters["_meta"] = new JsonObject { ["jetbrains"] = new JsonObject { ["air"] = new JsonObject { ["fork"] = new JsonObject
+                    var meta = parameters["_meta"] as JsonObject ?? new JsonObject();
+                    meta["jetbrains"] = new JsonObject { ["air"] = new JsonObject { ["fork"] = new JsonObject
                     {
                         ["version"] = 1, ["messageId"] = point.ProviderMessageId ?? point.Id,
                         ["messageFingerprint"] = Fingerprint(point.Text), ["messageOccurrence"] = Math.Max(1, occurrence)
-                    } } } };
+                    } } };
+                    parameters["_meta"] = meta;
                 }
                 using var timeout = CancellationTokenSource.CreateLinkedTokenSource(lifetime.Token); timeout.CancelAfter(TimeSpan.FromSeconds(90));
                 JsonElement response;
