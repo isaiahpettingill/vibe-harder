@@ -235,6 +235,8 @@ public sealed class RemoteChatSession : IChatSession
     public Task<bool> SetMergePrompt(string url, string? prompt) => Accepted(new() { ["method"] = "pullRequest/mergePrompt", ["url"] = url, ["prompt"] = prompt ?? "" });
     public Task<bool> DismissPullRequest(string url) => Accepted(new() { ["method"] = "pullRequest/dismiss", ["url"] = url });
     public Task<bool> HideIssue(string url) => Accepted(new() { ["method"] = "issue/dismiss", ["url"] = url });
+    public bool CanStopBackgroundCommands => host.Features.Contains(BackgroundCommand.Feature);
+    public Task<bool> StopBackgroundCommand(string id) => Accepted(new() { ["method"] = "job/stop", ["jobId"] = id });
     private async Task<bool> Accepted(JsonObject request)
     {
         try { await Required(request, "The host did not respond."); return true; }

@@ -16,7 +16,7 @@ public sealed partial class ChatRuntime
         Message LatestPrompt() => chat.Messages.LastOrDefault(m => m.Role == "user" && m.Sequence > user.Sequence) ?? user;
         bool CanReview() => !token.IsCancellationRequested && turnFailure is null && !HasBackgroundWork &&
             chat.QueuedInputs.Count == 0 && !IsSteering && !detachedTurn && !PullRequestWaits.IsWaiting(store, chat) &&
-            !HookWaits.IsWaiting(store, chat) && IsWaitingForWorkflowRun?.Invoke() != true;
+            !HookWaits.IsWaiting(store, chat) && !BackgroundCommands.IsWaiting(store, chat) && IsWaitingForWorkflowRun?.Invoke() != true;
         string? previousResponse = null;
         for (var i = 0; i < classifier.Attempts && CanReview() &&
             result.TryGetProperty("stopReason", out var reason) && reason.GetString() == "end_turn"; i++)

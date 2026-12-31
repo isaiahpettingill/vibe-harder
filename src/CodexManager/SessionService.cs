@@ -70,9 +70,19 @@ public sealed class SessionService(Store store, IList<Workspace> workspaces, ILi
 
     internal HookWaits Hooks { get; } = new(store, workspaces, chats, runtime);
 
+    internal BackgroundCommands BackgroundCommands { get; } = new(store, workspaces, chats, runtime);
+
     public async Task<JsonNode?> HandleLocal(JsonObject request)
     {
         var method = request["method"]?.GetValue<string>();
+        if (method is "job/start" or "job/stop" && request["chatId"] is not null)
+        {
+            var job = method == "job/start"
+                ? BackgroundCommands.Start(Text("chatId"), Text("shell"), Text("command"), request["name"]?.GetValue<string>(), Text("cwd"), request["environment"] as JsonObject)
+                : BackgroundCommands.Stop(Text("chatId"), Text("jobId"));
+            await store.FlushAsync();
+            return job;
+        }
         if (method is not ("pr/wait" or "run/wait" or "hook/wait" or "hook/signal")) return await Handle(request);
         string Text(string key) => request[key]?.GetValue<string>() ?? "";
         var cancel = request["cancel"]?.GetValue<bool>() == true;
@@ -93,7 +103,7 @@ public sealed class SessionService(Store store, IList<Workspace> workspaces, ILi
     {
         var method = request["method"]?.GetValue<string>() ?? "";
         var result = await HandleCore(request);
-        if (method is not ("archive" or "rename" or "pin" or "pullRequest/dismiss" or "pullRequest/mergePrompt" or "issue/dismiss" or "schedule/add" or "schedule/edit" or "schedule/remove") && result is JsonObject summary && summary["id"] is JsonValue id && chats.FirstOrDefault(c => c.Id == id.GetValue<string>()) is { Archived: false } chat)
+        if (method is not ("archive" or "rename" or "pin" or "pullRequest/dismiss" or "pullRequest/mergePrompt" or "issue/dismiss" or "schedule/add" or "schedule/edit" or "schedule/remove" or "job/stop") && result is JsonObject summary && summary["id"] is JsonValue id && chats.FirstOrDefault(c => c.Id == id.GetValue<string>()) is { Archived: false } chat)
             summary["preparing"] = runtime(chat, workspaces.Single(w => w.Id == chat.WorkspaceId)).IsPreparing;
         // A successful mutation reply must survive an immediate host restart.
         if (method is not ("list" or "chat") && !method.StartsWith("terminal/", StringComparison.Ordinal)) await store.FlushAsync();
@@ -269,6 +279,7 @@ public sealed class SessionService(Store store, IList<Workspace> workspaces, ILi
         }
         if (method is "pullRequest/dismiss" or "pullRequest/mergePrompt" or "issue/dismiss") { ChatGitHubActions(chat, method, Text("url"), Text("prompt")); Changed?.Invoke(); return Summary(chat); }
         if (method is "schedule/add" or "schedule/edit" or "schedule/remove") { ScheduleAction(chat, method, request); return Summary(chat, detail: true); }
+        if (method == "job/stop") { BackgroundCommands.Stop(chat.Id, Text("jobId")); return Summary(chat, detail: true); }
         var active = runtime(chat, workspaceOwner);
         if (active.IsChangingHistory && method != "chat") throw new IOException("Wait for the history change to finish.");
         if (method == "history/options") return await active.HistoryOptions(request["messageId"]?.GetValue<string>(), request["sequence"]?.GetValue<int>() ?? -1);
@@ -381,7 +392,7 @@ public sealed class SessionService(Store store, IList<Workspace> workspaces, ILi
     }
     // Requests added after the first paired clients; a client offers an action only when its host lists it.
     internal const string QueueReadFeature = "queue/read", GitHubFeature = "github", SchedulesFeature = "schedules";
-    internal static readonly string[] Features = [QueueReadFeature, GitHubFeature, SchedulesFeature];
+    internal static readonly string[] Features = [QueueReadFeature, GitHubFeature, SchedulesFeature, BackgroundCommand.Feature];
     private void ScheduleAction(Chat chat, string method, JsonObject request)
     {
         var id = request["scheduleId"]?.GetValue<string>();

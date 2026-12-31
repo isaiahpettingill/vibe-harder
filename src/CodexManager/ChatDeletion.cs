@@ -15,6 +15,7 @@ public static class ChatDeletion
             try { warning = await (providerDelete?.Invoke() ?? ChatHistory.TryDeleteFromProvider(store, workspace, chat)); }
             catch (Exception error) { warning = error.Message; }
             if (chat.SessionId is not null) store.Setting(AgentProviders.HiddenHistoryKey(chat), "1");
+            BackgroundCommands.EndAll(store, chat);
             store.Delete(chat); chats.Remove(chat);
             return warning;
         }

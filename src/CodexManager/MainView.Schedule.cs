@@ -10,12 +10,27 @@ public partial class MainView
         if (!closing && !uiSleeping && ReferenceEquals(current, chat)) { UpdateHookIndicators(); UpdateQueue(); }
     }
 
-    private void UpdateHookIndicators() => chatComposer.HookPanel.ShowHooks(current switch
+    private void UpdateHookIndicators()
     {
-        { Archived: false, IsRemote: true } remote => remote.RemoteHookWaits,
-        { Archived: false } local => HookWaits.Pending(store, local),
-        _ => []
-    });
+        switch (current)
+        {
+            case { Archived: false, IsRemote: true } remote:
+                var session = RemoteSessionOf(remote);
+                chatComposer.HookPanel.ShowHooks(remote.RemoteHookWaits, remote.RemoteBackgroundCommands,
+                    session is { CanStopBackgroundCommands: true } ? id => session.StopBackgroundCommand(id) : null);
+                break;
+            case { Archived: false } local:
+                chatComposer.HookPanel.ShowHooks(HookWaits.Pending(store, local), BackgroundCommands.Pending(store, local), async id =>
+                {
+                    remoteSessions.BackgroundCommands.Stop(local.Id, id);
+                    await store.FlushAsync();
+                });
+                break;
+            default:
+                chatComposer.HookPanel.ShowHooks([]);
+                break;
+        }
+    }
 
     private Chat? scheduledChat;
     private bool scheduledSendsChanged;

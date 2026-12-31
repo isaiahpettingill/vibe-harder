@@ -472,7 +472,11 @@ public sealed partial class ChatRuntime(Chat chat, Workspace workspace, Store st
         if (chat.Provider != AgentProvider.Claude) return parameters;
         var plugins = new JsonObject();
         foreach (var plugin in DisabledClaudePlugins) plugins[plugin] = false;
-        parameters["_meta"] = RpcJson.Object(("claudeCode", RpcJson.Object(("options", RpcJson.Object(("settings", RpcJson.Object(("enabledPlugins", plugins))))))));
+        var settings = RpcJson.Object(("enabledPlugins", plugins));
+        // Background commands run in Vibe Harder, so the agent can stop while they run. The hook
+        // runs the Windows or Linux vh beside the app, which a WSL agent cannot reach as is.
+        if (!workspace.IsWsl && BackgroundCommands.HookExecutable() is { } vh) settings["hooks"] = BackgroundCommand.Hooks(vh);
+        parameters["_meta"] = RpcJson.Object(("claudeCode", RpcJson.Object(("options", RpcJson.Object(("settings", settings))))));
         return parameters;
     }
 

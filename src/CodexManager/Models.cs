@@ -74,6 +74,7 @@ public sealed class Chat : Observable
     internal DateTimeOffset? PullRequestOpenedAt { get; set; }
     private string[] remotePullRequestWaits = [];
     internal string[] RemoteHookWaits { get; set; } = [];
+    internal BackgroundJob[] RemoteBackgroundCommands { get; set; } = [];
     internal string[] RemotePullRequestWaits { get => remotePullRequestWaits; set => Set(ref remotePullRequestWaits, value); }
     internal RemoteScheduledIndicator[] RemoteScheduledIndicators { get; set; } = [];
     // The host's whole schedule records, when the host sends them (null otherwise).

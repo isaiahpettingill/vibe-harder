@@ -20,7 +20,7 @@ public sealed partial class RemoteView
     {
         indicatorSummary = summary;
         var hideIssues = preferences?.Setting(MainView.HideIssuesKey) == "1";
-        var snapshot = summary is null ? null : string.Join("\n", new[] { "hookWaits", "scheduled", "scheduledSends", "schedules", "scheduleChecksFailed" }.Select(key => summary[key]?.ToJsonString()));
+        var snapshot = summary is null ? null : string.Join("\n", new[] { "hookWaits", "backgroundCommands", "scheduled", "scheduledSends", "schedules", "scheduleChecksFailed" }.Select(key => summary[key]?.ToJsonString())) + "\n" + hostFeatures.Contains(BackgroundCommand.Feature);
         // Rebuilt only when they change, so an open merge prompt editor is not closed by other updates.
         var gitHub = summary is null ? null : hideIssues + "\n" + hostFeatures.Contains(SessionService.GitHubFeature) + "\n" + string.Join("\n", new[] { "pullRequests", "issues", "pullRequestWaits" }.Select(key => summary[key]?.ToJsonString()));
         if (gitHub != gitHubSnapshot)
@@ -34,7 +34,8 @@ public sealed partial class RemoteView
         }
         if (snapshot == indicatorSnapshot) return;
         indicatorSnapshot = snapshot;
-        chatComposer.HookPanel.ShowHooks(summary is null ? [] : RemoteChatIndicators.Hooks(summary));
+        chatComposer.HookPanel.ShowHooks(summary is null ? [] : RemoteChatIndicators.Hooks(summary), summary is null ? [] : RemoteChatIndicators.Commands(summary),
+            hostFeatures.Contains(BackgroundCommand.Feature) ? StopBackgroundCommand : null);
         if (summary is not null && RemoteChatIndicators.Schedules(summary) is { } schedules && chatId is { } id)
             ScheduleEditor.ShowRows(chatComposer, schedules, ScheduleTarget(id), Failed);
         else RemoteIndicatorViews.ShowScheduled(chatComposer, summary is null ? 0 : RemoteChatIndicators.ScheduledCount(summary),
@@ -80,6 +81,16 @@ public sealed partial class RemoteView
     }
 
     // The host replies with the chat's summary; its GitHub rows replace the shown ones at once.
+    private async Task StopBackgroundCommand(string job)
+    {
+        if (chatId is not { } id) return;
+        if (await Call(new JsonObject { ["method"] = "job/stop", ["chatId"] = id, ["jobId"] = job }) is JsonObject summary && id == chatId && indicatorSummary?.DeepClone() is JsonObject updated)
+        {
+            updated["backgroundCommands"] = summary["backgroundCommands"]?.DeepClone();
+            UpdateIndicators(updated);
+        }
+    }
+
     private async Task<bool> GitHubAction(string method, string url, string? prompt = null)
     {
         if (chatId is not { } id) return false;

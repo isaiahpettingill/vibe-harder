@@ -216,6 +216,7 @@ public partial class MainView : UserControl
         remoteSessions.Changed += BuildWorkspaceTree;
         remoteSessions.PullRequestWaits.Changed += PullRequestWaitsChanged;
         remoteSessions.Hooks.Changed += HookWaitsChanged;
+        remoteSessions.BackgroundCommands.Changed += HookWaitsChanged;
         HostTerminals.Changed += HostTerminalsChanged;
         // Paired phones that registered for UnifiedPush get the same notifications.
         if (!remoteOnly) ChatNotifications.Push = (chat, title) => UnifiedPushHost.Notify(RemoteServer.DirectoryPath, title, chat.Title, chat.Id);
@@ -226,6 +227,8 @@ public partial class MainView : UserControl
         {
             _ = CliPipe.Serve(store.DirectoryPath, request => Dispatcher.UIThread.InvokeAsync(() => remoteSessions.HandleLocal(request)), discoveryLifetime.Token);
             _ = remoteSessions.PullRequestWaits.Run(discoveryLifetime.Token);
+            remoteSessions.BackgroundCommands.RemoveOldOutput();
+            _ = remoteSessions.BackgroundCommands.Run(discoveryLifetime.Token);
         }
 #endif
         // Files dropped anywhere on the chat (transcript or composer) attach to the open chat.
@@ -2006,6 +2009,7 @@ public partial class MainView : UserControl
             remoteSessions.Changed -= BuildWorkspaceTree;
             remoteSessions.PullRequestWaits.Changed -= PullRequestWaitsChanged;
             remoteSessions.Hooks.Changed -= HookWaitsChanged;
+            remoteSessions.BackgroundCommands.Changed -= HookWaitsChanged;
             MessageList.ItemsSource = null; AttachmentList.ItemsSource = null;
             runtimes.Clear(); terminals.Clear(); loginSessions.Clear(); discoveries.Clear(); workspaceClosures.Clear();
             foreach (var owned in desktopWindow!.OwnedWindows.ToArray()) owned.Close();

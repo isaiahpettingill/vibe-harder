@@ -14,7 +14,7 @@
   </PropertyGroup>
   <ItemGroup>
     <!-- Shares the app's wire protocol and pairing code; no UI is loaded. -->
-    <Compile Include="../CodexManager/CliPipe.cs;../CodexManager/RemoteConnection.cs;../CodexManager/RemotePairing.cs;../CodexManager/RemoteKey.cs;../CodexManager/WebSocketWire.cs;../CodexManager/BrowserPlatform.cs" LinkBase="Shared" />
+    <Compile Include="../CodexManager/CliPipe.cs;../CodexManager/BackgroundCommand.cs;../CodexManager/RemoteConnection.cs;../CodexManager/RemotePairing.cs;../CodexManager/RemoteKey.cs;../CodexManager/WebSocketWire.cs;../CodexManager/BrowserPlatform.cs" LinkBase="Shared" />
     <PackageReference Include="BouncyCastle.Cryptography" Version="2.7.0" />
   </ItemGroup>
 </Project>

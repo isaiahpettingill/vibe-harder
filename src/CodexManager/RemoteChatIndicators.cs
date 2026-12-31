@@ -17,6 +17,7 @@ internal static class RemoteChatIndicators
         summary["pullRequestOpenedAt"] = chat.PullRequestOpenedAt?.ToString("O");
         if (!detail) return;
         summary["hookWaits"] = new JsonArray(HookWaits.Pending(store, chat).Select(hook => (JsonNode)JsonValue.Create(hook)!).ToArray());
+        summary["backgroundCommands"] = new JsonArray(BackgroundCommands.Pending(store, chat).Select(job => (JsonNode)new JsonObject { ["id"] = job.Id, ["label"] = job.Label }).ToArray());
         summary["scheduledSends"] = new JsonArray(schedules.ForChat(chat.Id).Select(send => (JsonNode)new JsonObject
         {
             ["preview"] = Preview(send), ["due"] = send.WaitingForRun ? null : send.Due.ToString("O"),
@@ -62,6 +63,8 @@ internal static class RemoteChatIndicators
         ? waits.Select(Text).OfType<string>().Where(ChatPullRequests.ValidUrl).Distinct(StringComparer.OrdinalIgnoreCase).ToArray() : [];
     internal static string[] Hooks(JsonNode summary) => summary["hookWaits"] is JsonArray hooks
         ? hooks.Select(Text).OfType<string>().Where(hook => hook.Length is > 0 and <= 128).Distinct(StringComparer.Ordinal).Take(10).ToArray() : [];
+    internal static BackgroundJob[] Commands(JsonNode summary) => Rows(summary["backgroundCommands"])
+        .Where(job => BackgroundCommand.ValidId(Text(job["id"]))).Select(job => new BackgroundJob(Text(job["id"])!, Text(job["label"]) ?? "", 0, 0)).Take(10).ToArray();
     // Null from hosts that do not send whole schedule records.
     internal static ScheduledSend[]? Schedules(JsonNode summary)
     {
@@ -92,6 +95,7 @@ internal static class RemoteChatIndicators
         var waits = Waits(summary);
         if (!chat.RemotePullRequestWaits.SequenceEqual(waits)) chat.RemotePullRequestWaits = waits;
         if (summary["hookWaits"] is JsonArray) chat.RemoteHookWaits = Hooks(summary);
+        if (summary["backgroundCommands"] is JsonArray) chat.RemoteBackgroundCommands = Commands(summary);
         if (summary["scheduledSends"] is JsonArray) chat.RemoteScheduledIndicators = Scheduled(summary);
         if (summary["schedules"] is JsonArray) chat.RemoteSchedules = Schedules(summary);
         chat.PullRequestOpenedAt = DateTimeOffset.TryParse(Text(summary["pullRequestOpenedAt"]), out var opened) ? opened : null;

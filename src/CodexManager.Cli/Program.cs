@@ -8,7 +8,7 @@ namespace CodexManager.Cli;
 // vh: a non-interactive command line for Vibe Harder. Each command prints the current state and
 // exits; nothing streams. Commands go to the app running on this machine, or with --host to a
 // paired computer, using the same requests as the mobile and web clients.
-public static class Program
+public static partial class Program
 {
     private const string Usage = """
         Usage: vh [--host NAME] [--json] <command> [arguments]
@@ -128,6 +128,9 @@ public static class Program
         if (command == "unpair") return Unpair(args.Required("NAME"));
         if (command is "wait-for-hook" or "signal-hook") return await Hook(args, command, hostName, json);
         if (command is "wait-for-pr" or "wait-for-run") return await RegisterWait(args, command, hostName, json);
+        if (command == BackgroundCommand.HookCommand) return await ClaudeHook();
+        if (command == BackgroundCommand.RunCommand) return await RunInBackground(args, hostName, json);
+        if (command == BackgroundCommand.JobCommand) return await RunJob(args.Required("FOLDER"));
         await using var client = await Client.Open(hostName);
         switch (command)
         {
