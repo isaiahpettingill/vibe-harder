@@ -68,7 +68,7 @@ public static partial class Program
         var tail = BackgroundCommand.Tail(output);
         var state = BackgroundCommand.ExitCode(profile, id) is { } code
             ? $"Background command {id} exited with code {code}."
-            : $"Background command {id} is still running. Vibe Harder will resume this chat when it finishes.";
+            : $"Background command {id} is still running.";
         return $"{state} Output is in {output}" + (tail.Length == 0 ? "." : $"; it ends with:\n{tail}");
     }
 
@@ -91,7 +91,7 @@ public static partial class Program
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
         var result = await CliPipe.Request(CliPipe.DataDirectory, request, timeout.Token);
         if (json) return Print(result);
-        Console.WriteLine($"Command running in background with ID: {result?["id"]}. Output is being written to: {result?["output"]}. Vibe Harder will resume this chat when it finishes.");
+        Console.WriteLine($"Command running in background with ID: {result?["id"]}. Output is being written to: {result?["output"]}. Check on it with TaskOutput. If this session stops before it finishes, Vibe Harder will resume the chat with its result.");
         return 0;
     }
     private static string Decode(string encoded) => Encoding.UTF8.GetString(Convert.FromBase64String(encoded));

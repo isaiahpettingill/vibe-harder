@@ -6,8 +6,9 @@ namespace CodexManager;
 internal sealed record BackgroundJob(string Id, string Label, int ProcessId, long Started);
 
 // Background commands Vibe Harder runs for a chat's agent (see BackgroundCommand). Jobs are
-// saved per chat and survive restarts of the app and the agent; when one ends, its exit code
-// and the end of its output resume the chat.
+// saved per chat and survive restarts of the app and the agent. When one ends after the agent
+// that started it stopped, its exit code and the end of its output resume the chat; an agent
+// that is still running checks on its commands itself.
 internal sealed class BackgroundCommands(Store store, IList<Workspace> workspaces, IList<Chat> chats,
     Func<Chat, Workspace, ChatRuntime> runtime)
 {
@@ -19,6 +20,8 @@ internal sealed class BackgroundCommands(Store store, IList<Workspace> workspace
 
     internal event Action<Chat>? Changed;
     private bool refreshing;
+    // The agent process that started each job in this run of the app.
+    private readonly System.Collections.Concurrent.ConcurrentDictionary<string, WeakReference<object>> agents = new();
     private static string Key(Chat chat) => "backgroundCommands:" + chat.Id;
     internal static bool IsWaiting(Store store, Chat chat) => store.Setting(Key(chat)) is not (null or "[]");
 
@@ -59,6 +62,7 @@ internal sealed class BackgroundCommands(Store store, IList<Workspace> workspace
             foreach (var (key, value) in environment) if (value?.GetValue<string>() is { } text) start.Environment[key] = text;
         }
         using var process = Process.Start(start) ?? throw new IOException("The background command did not start.");
+        if (workspaces.FirstOrDefault(w => w.Id == chat.WorkspaceId) is { } owner && runtime(chat, owner).Agent is { } agent) agents[id] = new(agent);
         var label = (name ?? command).ReplaceLineEndings(" ").Trim();
         Save(chat, [.. jobs, new BackgroundJob(id, label.Length > 240 ? label[..240] : label, process.Id, process.StartTime.ToUniversalTime().Ticks)]);
         return new JsonObject { ["id"] = id, ["output"] = BackgroundCommand.OutputPath(store.DirectoryPath, id) };
@@ -168,7 +172,10 @@ internal sealed class BackgroundCommands(Store store, IList<Workspace> workspace
                 var ended = jobs.Where(job => BackgroundCommand.ExitCode(store.DirectoryPath, job.Id) is not null || Find(job) is not { } process || Dispose(process)).ToArray();
                 if (ended.Length == 0) continue;
                 if (workspaces.FirstOrDefault(w => w.Id == chat.WorkspaceId) is not { } owner) continue;
-                var inputs = ended.Select(job => new PendingInput(Message(job), []) { Automated = true }).ToArray();
+                var current = ended.Any(job => agents.ContainsKey(job.Id)) ? runtime(chat, owner).Agent : null;
+                var inputs = ended.Where(job => !(agents.TryRemove(job.Id, out var started) && started.TryGetTarget(out var agent) && ReferenceEquals(agent, current)))
+                    .Select(job => new PendingInput(Message(job), []) { Automated = true }).ToArray();
+                if (inputs.Length == 0) { Save(chat, jobs.Except(ended)); continue; }
                 foreach (var input in inputs) chat.QueuedInputs.Add(input);
                 store.Save(chat);
                 Save(chat, jobs.Except(ended));

@@ -105,7 +105,8 @@ public class BackgroundCommandTests
         store.Save(workspace); store.Save(chat);
         var launcher = BackgroundCommands.Launcher;
         BackgroundCommands.Launcher = () => (Vh, []);
-        using var service = new SessionService(store, [workspace], [chat], (_, _) => throw new InvalidOperationException());
+        await using var stopped = new ChatRuntime(chat, workspace, store, "unused");
+        using var service = new SessionService(store, [workspace], [chat], (_, _) => stopped);
         using var stop = new CancellationTokenSource();
         var serving = CliPipe.Serve(store.DirectoryPath, request => Dispatcher.UIThread.InvokeAsync(() => service.HandleLocal(request)), stop.Token);
         try
@@ -142,13 +143,15 @@ public class BackgroundCommandTests
         finally { BackgroundCommands.Launcher = launcher; stop.Cancel(); await serving; }
     }
 
-    // A command that ends during a turn steers its result into that turn, as Claude's own
-    // background notifications do; an agent that cannot steer gets it when the turn ends.
+    // Only an agent that stopped while its command ran is told the result; an agent still running
+    // checks on its own commands. A running turn takes the result now, and an agent that cannot
+    // steer gets it when the turn ends.
     [Trait("Category", "Integration")]
     [AvaloniaTheory]
-    [InlineData(true)]
-    [InlineData(false)]
-    public async Task ResultsSteerARunningTurn(bool steering)
+    [InlineData(false, false, false)]
+    [InlineData(true, true, false)]
+    [InlineData(true, false, true)]
+    public async Task OnlyAgentsThatStoppedAreToldTheResult(bool restarted, bool steering, bool queued)
     {
         var shell = Shell("Bash");
         Assert.SkipWhen(shell is null, "Bash is not installed.");
@@ -159,21 +162,34 @@ public class BackgroundCommandTests
         await using var agent = new ChatRuntime(chat, workspace, store, "node \"" + Path.Combine(AppContext.BaseDirectory, "fake-acp.mjs") + "\"" + (steering ? " --steering" : ""));
         var launcher = BackgroundCommands.Launcher;
         BackgroundCommands.Launcher = () => (Vh, []);
-        try
+        async Task<Task> Hang()
         {
             var turn = agent.Send("hang", []);
             var until = DateTime.UtcNow.AddSeconds(10);
-            while (!agent.IsPrompting && DateTime.UtcNow < until) await Task.Delay(20, TestContext.Current.CancellationToken);
-            Assert.True(agent.IsPrompting);
+            while (!(agent.IsPrompting && agent.HasBackendProcess) && DateTime.UtcNow < until) await Task.Delay(20, TestContext.Current.CancellationToken);
+            Assert.True(agent.IsPrompting && agent.HasBackendProcess);
+            return turn;
+        }
+        try
+        {
+            var turn = await Hang();
             var jobs = new BackgroundCommands(store, [workspace], [chat], (_, _) => agent);
-            jobs.Start(chat.Id, shell!, "echo finished-output; exit 4", null, store.DirectoryPath, null);
+            jobs.Start(chat.Id, shell!, "sleep 2; echo finished-output; exit 4", null, store.DirectoryPath, null);
             var job = Assert.Single(BackgroundCommands.Pending(store, chat));
-            until = DateTime.UtcNow.AddSeconds(30);
+            if (restarted)
+            {
+                await agent.Stop();
+                await turn;
+                await agent.ReleaseIfIdle(DateTimeOffset.UtcNow, memoryPressure: true);
+                Assert.False(agent.HasBackendProcess);
+                turn = await Hang();
+            }
+            var until = DateTime.UtcNow.AddSeconds(30);
             while (BackgroundCommand.ExitCode(store.DirectoryPath, job.Id) is null && DateTime.UtcNow < until) await Task.Delay(100, TestContext.Current.CancellationToken);
             await jobs.Refresh(CancellationToken.None);
             Assert.Empty(BackgroundCommands.Pending(store, chat));
-            Assert.Equal(steering, chat.QueuedInputs.Count == 0);
-            Assert.True(agent.IsPrompting);
+            Assert.Equal(queued, chat.QueuedInputs.Count == 1);
+            Assert.True(agent.IsPrompting && agent.HasBackendProcess);
             Assert.False(turn.IsCompleted);
             await agent.Stop();
         }
@@ -200,7 +216,8 @@ public class BackgroundCommandTests
         var chats = new List<Chat> { chat, other };
         var launcher = BackgroundCommands.Launcher;
         BackgroundCommands.Launcher = () => (Vh, []);
-        var jobs = new BackgroundCommands(store, [workspace], chats, (_, _) => throw new InvalidOperationException());
+        await using var stopped = new ChatRuntime(chat, workspace, store, "unused");
+        var jobs = new BackgroundCommands(store, [workspace], chats, (_, _) => stopped);
         try
         {
             jobs.Start(chat.Id, shell!, "sleep 60", null, store.DirectoryPath, null);

@@ -17,6 +17,8 @@ public sealed partial class ChatRuntime(Chat chat, Workspace workspace, Store st
     public BackendUpdates? BackendMaintenance { get; set; }
     public Func<string>? ResolveCommand { get; set; }
     public bool HasBackendProcess => client?.Alive == true;
+    // The running agent process, which changes whenever the agent stops and starts again.
+    internal object? Agent => client?.Alive == true ? client : null;
     private HashSet<string>? authenticatedProviders;
     private string vtOpenAiMethod = "chatgpt";
     private bool vtOpenAiPinned;
