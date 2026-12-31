@@ -48,6 +48,7 @@ internal sealed class BackgroundCommands(Store store, IList<Workspace> workspace
         if (!Path.IsPathFullyQualified(shell) || !File.Exists(shell)) throw new IOException("The shell was not found: " + shell);
         if (!Directory.Exists(directory)) throw new IOException("The working directory was not found: " + directory);
         if (Launcher() is not { } launcher) throw new IOException("The vh command line was not found beside Vibe Harder.");
+        var agent = workspaces.FirstOrDefault(w => w.Id == chat.WorkspaceId) is { } owner ? runtime(chat, owner).Agent : null;
         var id = BackgroundCommand.NewId();
         var folder = BackgroundCommand.Folder(store.DirectoryPath, id);
         Directory.CreateDirectory(folder);
@@ -62,7 +63,7 @@ internal sealed class BackgroundCommands(Store store, IList<Workspace> workspace
             foreach (var (key, value) in environment) if (value?.GetValue<string>() is { } text) start.Environment[key] = text;
         }
         using var process = Process.Start(start) ?? throw new IOException("The background command did not start.");
-        if (workspaces.FirstOrDefault(w => w.Id == chat.WorkspaceId) is { } owner && runtime(chat, owner).Agent is { } agent) agents[id] = new(agent);
+        if (agent is not null) agents[id] = new(agent);
         var label = (name ?? command).ReplaceLineEndings(" ").Trim();
         Save(chat, [.. jobs, new BackgroundJob(id, label.Length > 240 ? label[..240] : label, process.Id, process.StartTime.ToUniversalTime().Ticks)]);
         return new JsonObject { ["id"] = id, ["output"] = BackgroundCommand.OutputPath(store.DirectoryPath, id) };
@@ -111,6 +112,7 @@ internal sealed class BackgroundCommands(Store store, IList<Workspace> workspace
         if (jobs.FirstOrDefault(job => job.Id == id) is not { } job) return new JsonObject { ["id"] = id, ["stopped"] = false };
         if (BackgroundCommand.ExitCode(store.DirectoryPath, id) is not null) return new JsonObject { ["id"] = id, ["stopped"] = false, ["finished"] = true };
         Kill(job);
+        agents.TryRemove(id, out _);
         Save(chat, jobs.Where(j => j.Id != id));
         return new JsonObject { ["id"] = id, ["stopped"] = true };
     }
@@ -165,7 +167,7 @@ internal sealed class BackgroundCommands(Store store, IList<Workspace> workspace
                 // A chat that is gone or archived no longer wants its commands.
                 if (!chats.Contains(chat) || chat.Archived || chat.IsDeleting)
                 {
-                    foreach (var job in jobs) Kill(job);
+                    foreach (var job in jobs) { Kill(job); agents.TryRemove(job.Id, out _); }
                     Save(chat, []);
                     continue;
                 }
@@ -173,13 +175,14 @@ internal sealed class BackgroundCommands(Store store, IList<Workspace> workspace
                 if (ended.Length == 0) continue;
                 if (workspaces.FirstOrDefault(w => w.Id == chat.WorkspaceId) is not { } owner) continue;
                 var current = ended.Any(job => agents.ContainsKey(job.Id)) ? runtime(chat, owner).Agent : null;
-                var inputs = ended.Where(job => !(agents.TryRemove(job.Id, out var started) && started.TryGetTarget(out var agent) && ReferenceEquals(agent, current)))
+                var inputs = ended.Where(job => !(agents.TryGetValue(job.Id, out var started) && started.TryGetTarget(out var agent) && ReferenceEquals(agent, current)))
                     .Select(job => new PendingInput(Message(job), []) { Automated = true }).ToArray();
-                if (inputs.Length == 0) { Save(chat, jobs.Except(ended)); continue; }
                 foreach (var input in inputs) chat.QueuedInputs.Add(input);
-                store.Save(chat);
+                if (inputs.Length > 0) store.Save(chat);
                 Save(chat, jobs.Except(ended));
                 await store.FlushAsync();
+                foreach (var job in ended) agents.TryRemove(job.Id, out _);
+                if (inputs.Length == 0) continue;
                 if (chat.NeedsLogin || chat.InterruptedInput is not null || store.Setting("closed:" + owner.Id) == "1") continue;
                 // A running turn takes the result now, as Claude's own background notifications do.
                 // Results the agent does not accept wait in the queue for the turn to end.
