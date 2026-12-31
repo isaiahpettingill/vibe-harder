@@ -142,6 +142,44 @@ public class BackgroundCommandTests
         finally { BackgroundCommands.Launcher = launcher; stop.Cancel(); await serving; }
     }
 
+    // A command that ends during a turn steers its result into that turn, as Claude's own
+    // background notifications do; an agent that cannot steer gets it when the turn ends.
+    [Trait("Category", "Integration")]
+    [AvaloniaTheory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task ResultsSteerARunningTurn(bool steering)
+    {
+        var shell = Shell("Bash");
+        Assert.SkipWhen(shell is null, "Bash is not installed.");
+        using var store = new Store(Directory.CreateTempSubdirectory("vh-background-steer-").FullName);
+        var workspace = new Workspace("workspace", "", store.DirectoryPath);
+        var chat = new Chat { WorkspaceId = workspace.Id };
+        store.Save(workspace); store.Save(chat);
+        await using var agent = new ChatRuntime(chat, workspace, store, "node \"" + Path.Combine(AppContext.BaseDirectory, "fake-acp.mjs") + "\"" + (steering ? " --steering" : ""));
+        var launcher = BackgroundCommands.Launcher;
+        BackgroundCommands.Launcher = () => (Vh, []);
+        try
+        {
+            var turn = agent.Send("hang", []);
+            var until = DateTime.UtcNow.AddSeconds(10);
+            while (!agent.IsPrompting && DateTime.UtcNow < until) await Task.Delay(20, TestContext.Current.CancellationToken);
+            Assert.True(agent.IsPrompting);
+            var jobs = new BackgroundCommands(store, [workspace], [chat], (_, _) => agent);
+            jobs.Start(chat.Id, shell!, "echo finished-output; exit 4", null, store.DirectoryPath, null);
+            var job = Assert.Single(BackgroundCommands.Pending(store, chat));
+            until = DateTime.UtcNow.AddSeconds(30);
+            while (BackgroundCommand.ExitCode(store.DirectoryPath, job.Id) is null && DateTime.UtcNow < until) await Task.Delay(100, TestContext.Current.CancellationToken);
+            await jobs.Refresh(CancellationToken.None);
+            Assert.Empty(BackgroundCommands.Pending(store, chat));
+            Assert.Equal(steering, chat.QueuedInputs.Count == 0);
+            Assert.True(agent.IsPrompting);
+            Assert.False(turn.IsCompleted);
+            await agent.Stop();
+        }
+        finally { BackgroundCommands.Launcher = launcher; }
+    }
+
     // Stopping a command, archiving or deleting its chat ends its process without resuming the
     // chat; another chat cannot stop it.
     [Trait("Category", "Integration")]

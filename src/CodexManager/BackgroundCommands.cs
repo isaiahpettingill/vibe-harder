@@ -173,7 +173,16 @@ internal sealed class BackgroundCommands(Store store, IList<Workspace> workspace
                 store.Save(chat);
                 Save(chat, jobs.Except(ended));
                 await store.FlushAsync();
-                if (chat.Busy || chat.NeedsLogin || chat.InterruptedInput is not null || chat.QueuedInputs.Count != inputs.Length || store.Setting("closed:" + owner.Id) == "1") continue;
+                if (chat.NeedsLogin || chat.InterruptedInput is not null || store.Setting("closed:" + owner.Id) == "1") continue;
+                // A running turn takes the result now, as Claude's own background notifications do.
+                // Results the agent does not accept wait in the queue for the turn to end.
+                if (chat.Busy)
+                {
+                    var running = runtime(chat, owner);
+                    foreach (var input in inputs) if (await running.Steer(input)) running.RemoveQueued(input);
+                    continue;
+                }
+                if (chat.QueuedInputs.Count != inputs.Length) continue;
                 if (send is not null) { await send(chat, owner, inputs[0]); continue; }
                 var active = runtime(chat, owner);
                 if (!active.IsPreparing && !active.IsConfiguring) await active.SendQueuedNow(inputs[0], waitForCompletion: false);
