@@ -96,10 +96,12 @@ public sealed class Chat : Observable
     public string Draft { get; set; } = "";
     public void RecoverInput(PendingInput input)
     {
-        if (string.IsNullOrEmpty(Draft)) Draft = input.Text;
-        else if (Draft != input.Text && !string.IsNullOrEmpty(input.Text)) Draft += "\n\n[Recovered interrupted request]\n" + input.Text;
+        Draft = RecoveredDraft(Draft, input.Text);
         foreach (var attachment in input.Attachments) if (!Attachments.Contains(attachment)) Attachments.Add(attachment);
     }
+    // A recovered or re-edited message goes back into the draft without losing what was typed.
+    public static string RecoveredDraft(string draft, string text) =>
+        string.IsNullOrEmpty(draft) ? text : draft != text && !string.IsNullOrEmpty(text) ? draft + "\n\n[Recovered interrupted request]\n" + text : draft;
     public ObservableCollection<Attachment> Attachments { get; } = [];
     public ObservableCollection<Message> Messages { get; } = [];
     private bool busy;

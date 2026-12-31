@@ -93,7 +93,7 @@ public sealed class SessionService(Store store, IList<Workspace> workspaces, ILi
     {
         var method = request["method"]?.GetValue<string>() ?? "";
         var result = await HandleCore(request);
-        if (method is not ("archive" or "rename" or "pin") && result is JsonObject summary && summary["id"] is JsonValue id && chats.FirstOrDefault(c => c.Id == id.GetValue<string>()) is { Archived: false } chat)
+        if (method is not ("archive" or "rename" or "pin" or "pullRequest/dismiss" or "pullRequest/mergePrompt" or "issue/dismiss") && result is JsonObject summary && summary["id"] is JsonValue id && chats.FirstOrDefault(c => c.Id == id.GetValue<string>()) is { Archived: false } chat)
             summary["preparing"] = runtime(chat, workspaces.Single(w => w.Id == chat.WorkspaceId)).IsPreparing;
         // A successful mutation reply must survive an immediate host restart.
         if (method is not ("list" or "chat") && !method.StartsWith("terminal/", StringComparison.Ordinal)) await store.FlushAsync();
@@ -130,6 +130,7 @@ public sealed class SessionService(Store store, IList<Workspace> workspaces, ILi
                 ["providers"] = new JsonArray(AgentProviders.Enabled(store).Select(p => (JsonNode)JsonValue.Create(p.Provider.ToString())!).ToArray()),
                 ["permissions"] = new JsonArray(permissions.Values.Select(p => (JsonNode)p.Request.DeepClone()).ToArray()),
                 ["elicitations"] = new JsonArray(elicitations.Values.Select(p => (JsonNode)p.Request.DeepClone()).ToArray()),
+                ["features"] = new JsonArray(Features.Select(f => (JsonNode)JsonValue.Create(f)!).ToArray()),
                 ["platform"] = OperatingSystem.IsWindows() ? "windows" : OperatingSystem.IsMacOS() ? "apple" : "linux",
                 ["workspaces"] = new JsonArray(orderedWorkspaces.Select(w => (JsonNode)new JsonObject { ["id"] = w.Id, ["name"] = w.Name, ["path"] = w.Path, ["distro"] = w.Distro }).ToArray()),
                 ["chats"] = new JsonArray(orderedChats.Select(c => (JsonNode)Summary(c)).ToArray())
@@ -266,6 +267,7 @@ public sealed class SessionService(Store store, IList<Workspace> workspaces, ILi
             var hits = await store.SearchMessagesAsync(chat, Text("query"), CancellationToken.None);
             return new JsonArray(hits.Select(hit => (JsonNode)new JsonObject { ["id"] = hit.Id, ["sequence"] = hit.Sequence, ["preview"] = hit.Preview }).ToArray());
         }
+        if (method is "pullRequest/dismiss" or "pullRequest/mergePrompt" or "issue/dismiss") { ChatGitHubActions(chat, method, Text("url"), Text("prompt")); Changed?.Invoke(); return Summary(chat); }
         var active = runtime(chat, workspaceOwner);
         if (active.IsChangingHistory && method != "chat") throw new IOException("Wait for the history change to finish.");
         if (method == "history/options") return await active.HistoryOptions(request["messageId"]?.GetValue<string>(), request["sequence"]?.GetValue<int>() ?? -1);
@@ -335,9 +337,13 @@ public sealed class SessionService(Store store, IList<Workspace> workspaces, ILi
         }
         if (method == "queue/advance") { await active.AdvanceQueued(); return Summary(chat); }
         if (method == "queue/interrupt") { if (chat.QueuedInputs.Count > 0) await active.AdvanceQueued(interrupt: true); else await active.Stop(); return Summary(chat); }
-        if (method is "queue/steer" or "queue/remove" or "queue/edit" or "queue/send")
+        if (method is "queue/steer" or "queue/remove" or "queue/edit" or "queue/send" or "queue/read")
         {
             var queued = chat.QueuedInputs.FirstOrDefault(q => q.Id == Text("queueId")) ?? throw new IOException("This message is no longer queued.");
+            // A client editing a queued message reads it whole, puts it in its composer, then removes it.
+            // Nothing is lost if the reply never arrives.
+            if (method == "queue/read")
+                return new JsonObject { ["text"] = queued.Text, ["attachments"] = JsonSerializer.SerializeToNode(queued.Attachments, StoreJsonContext.Default.AttachmentArray) };
             if (method == "queue/remove") active.RemoveQueued(queued);
             else if (method == "queue/edit") active.EditQueued(queued, Text("text"));
             else if (method == "queue/send") await active.SendQueuedNow(queued, waitForCompletion: false);
@@ -371,6 +377,29 @@ public sealed class SessionService(Store store, IList<Workspace> workspaces, ILi
         else if (method == "config") await active.SetConfig(chat.ConfigOptions.Single(c => c.Id == Text("configId")), Text("value"));
         else throw new IOException("Unknown remote operation.");
         return Summary(chat);
+    }
+    // Requests added after the first paired clients; a client offers an action only when its host lists it.
+    internal const string QueueReadFeature = "queue/read", GitHubFeature = "github";
+    internal static readonly string[] Features = [QueueReadFeature, GitHubFeature];
+    private void ChatGitHubActions(Chat chat, string method, string url, string prompt)
+    {
+        ChatPullRequests.Load(store, chat); ChatIssues.Load(store, chat);
+        if (method == "issue/dismiss")
+        {
+            if (!chat.Issues.Any(i => i.Url == url)) throw new IOException("This issue is not tracked by the chat.");
+            ChatIssues.Dismiss(store, chat, url); return;
+        }
+        var request = chat.PullRequests.FirstOrDefault(p => p.Url == url) ?? throw new IOException("This pull request is not tracked by the chat.");
+        if (method == "pullRequest/dismiss")
+        {
+            if (request.State == "OPEN") throw new IOException("Only closed or merged pull requests can be dismissed.");
+            ChatPullRequests.Dismiss(store, chat, url);
+        }
+        else
+        {
+            if (request.State != "OPEN") throw new IOException("The pull request is no longer open.");
+            ChatPullRequests.SetMergePrompt(store, chat, url, prompt);
+        }
     }
     internal async Task RefreshGitHub(Chat chat, Workspace owner, CancellationToken token)
     {

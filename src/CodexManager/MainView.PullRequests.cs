@@ -98,63 +98,22 @@ public partial class MainView
         var signature = current?.Id + "\n" + string.Join("\n", requests.Select(p => p.ToString())) + "\n" + string.Join("\n", waits);
         if (signature == pullRequestSignature) return;
         pullRequestSignature = signature;
-        PullRequestPane.Children.Clear(); PullRequestScroll.IsVisible = requests.Length > 0 || waits.Length > 0;
-        foreach (var url in waits)
-        {
-            var reference = url["https://github.com/".Length..].Replace("/pull/", " #", StringComparison.Ordinal);
-            var label = new TextBlock { Text = "Waiting for checks · " + reference, TextWrapping = TextWrapping.Wrap };
-            var row = new Grid { ColumnDefinitions = new("Auto,*"), ColumnSpacing = 6 };
-            row.Children.Add(AppIcons.Create("schedule", 14));
-            Grid.SetColumn(label, 1); row.Children.Add(label);
-            var link = new Button { Content = row, HorizontalAlignment = HorizontalAlignment.Stretch,
-                HorizontalContentAlignment = HorizontalAlignment.Stretch, Padding = new Thickness(4, 2) };
-            ToolTip.SetTip(link, url);
-            link.Click += async (_, _) => { if (Launcher is { } launcher) await launcher.LaunchUriAsync(new Uri(url)); };
-            PullRequestPane.Children.Add(link);
-        }
-        foreach (var request in requests)
-        {
-            var row = new Grid { ColumnDefinitions = new("*,Auto"), ColumnSpacing = 4 };
-            var label = new Grid { ColumnDefinitions = new("Auto,*"), ColumnSpacing = 6 };
-            label.Children.Add(PullRequestIcon(request));
-            var title = new TextBlock { Text = "#" + request.Url[(request.Url.LastIndexOf('/') + 1)..] + " · " + request.Title, TextTrimming = TextTrimming.CharacterEllipsis };
-            Grid.SetColumn(title, 1); label.Children.Add(title);
-            var link = new Button { Content = label, HorizontalAlignment = HorizontalAlignment.Stretch, HorizontalContentAlignment = HorizontalAlignment.Left, Padding = new Thickness(4, 2) };
-            ToolTip.SetTip(link, request.Url + (request.State == "CLOSED" ? " · Closed" : ""));
-            link.Click += async (_, _) => { if (Launcher is { } launcher) await launcher.LaunchUriAsync(new Uri(request.Url)); };
-            row.Children.Add(link);
-            if (request.State == "OPEN" && current is { IsRemote: false } promptOwner)
-            {
-                var prompt = new IconButton { Icon = "terminal", Label = request.MergePrompt is null ? "Set prompt to run after merge" : "Edit prompt to run after merge" };
-                prompt.Click += async (_, _) => await EditMergePrompt(promptOwner, request);
-                Grid.SetColumn(prompt, 1); row.Children.Add(prompt);
-            }
-            if (request.State is "CLOSED" or "MERGED" && current is { IsRemote: false } owner)
-            {
-                var dismiss = new IconButton { Icon = "remove", Label = "Dismiss pull request" };
-                dismiss.Click += (_, _) => { ChatPullRequests.Dismiss(store, owner, request.Url); UpdatePullRequestPane(); };
-                Grid.SetColumn(dismiss, 1); row.Children.Add(dismiss);
-            }
-            PullRequestPane.Children.Add(row);
-        }
+        PullRequestScroll.IsVisible = requests.Length > 0 || waits.Length > 0;
+        ChatGitHubPanes.ShowPullRequests(PullRequestPane, waits, requests, GitHubActions(current));
     }
-    private async Task EditMergePrompt(Chat chat, ChatPullRequest request)
+    // Local chats change their own records; remote chats ask their host, whose reply updates the pane.
+    private ChatGitHubActions GitHubActions(Chat? chat)
     {
-        if (desktopWindow is null) return;
-        var dialog = new Window { Title = "Prompt after PR merge", Width = 520, Height = 360, MinWidth = 360, MinHeight = 300, WindowStartupLocation = WindowStartupLocation.CenterOwner };
-        var input = new TextBox { Text = request.MergePrompt ?? "", AcceptsReturn = true, TextWrapping = TextWrapping.Wrap, MinHeight = 140 };
-        var save = new Button { Content = "Save", Classes = { "accent" } };
-        var cancel = new Button { Content = "Cancel" };
-        save.Click += (_, _) => { ChatPullRequests.SetMergePrompt(store, chat, request.Url, input.Text); UpdatePullRequestPane(); dialog.Close(); };
-        cancel.Click += (_, _) => dialog.Close();
-        var actions = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right, Spacing = 8, Children = { cancel, save } };
-        Grid.SetRow(input, 1); Grid.SetRow(actions, 2);
-        dialog.Content = new Grid { RowDefinitions = new("Auto,*,Auto"), Margin = new Thickness(16), RowSpacing = 12, Children =
-        {
-            new TextBlock { Text = "Send this prompt to this chat when the PR merges. If a turn is running, the prompt waits in the queue. Clear the prompt to remove it.", TextWrapping = TextWrapping.Wrap },
-            input, actions
-        } };
-        dialog.Opened += (_, _) => input.Focus();
-        await dialog.ShowDialog(desktopWindow);
+        async Task Open(Uri uri) { if (Launcher is { } launcher) await launcher.LaunchUriAsync(uri); }
+        if (chat is null) return new(Open);
+        if (RemoteSessionOf(chat) is { } remote)
+            return !remote.CanChangeGitHub ? new(Open) : new(Open,
+                (request, anchor) => ChatGitHubPanes.EditMergePrompt(desktopWindow, anchor, request, prompt => remote.SetMergePrompt(request.Url, prompt)),
+                request => remote.DismissPullRequest(request.Url),
+                issue => remote.HideIssue(issue.Url));
+        return new(Open,
+            (request, anchor) => ChatGitHubPanes.EditMergePrompt(desktopWindow, anchor, request, prompt => { ChatPullRequests.SetMergePrompt(store, chat, request.Url, prompt); UpdatePullRequestPane(); return Task.FromResult(true); }),
+            request => { ChatPullRequests.Dismiss(store, chat, request.Url); UpdatePullRequestPane(); return Task.CompletedTask; },
+            issue => { ChatIssues.Dismiss(store, chat, issue.Url); UpdateIssuePane(); return Task.CompletedTask; });
     }
 }

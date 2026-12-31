@@ -10,7 +10,7 @@ internal static class RemoteChatIndicators
     {
         ChatPullRequests.Load(store, chat);
         ChatIssues.Load(store, chat);
-        summary["pullRequests"] = new JsonArray(chat.PullRequests.Where(pr => !pr.Dismissed).Select(pr => Link(pr.Url, pr.Title, pr.State)).ToArray());
+        summary["pullRequests"] = new JsonArray(chat.PullRequests.Where(pr => !pr.Dismissed).Select(pr => Link(pr.Url, pr.Title, pr.State, pr.MergePrompt)).ToArray());
         summary["issues"] = new JsonArray(chat.Issues.Where(issue => !issue.Dismissed).Select(issue => Link(issue.Url, issue.Title, issue.State)).ToArray());
         summary["pullRequestWaits"] = new JsonArray(waits.Pending(chat).Select(url => (JsonNode)JsonValue.Create(url)!).ToArray());
         summary["pullRequestOpenedAt"] = chat.PullRequestOpenedAt?.ToString("O");
@@ -31,13 +31,18 @@ internal static class RemoteChatIndicators
         return preview.IsEmpty ? send.Input.Attachments.FirstOrDefault()?.Name ?? "" : preview[..Math.Min(preview.Length, 240)].ToString();
     }
 
-    private static JsonNode Link(string url, string title, string state) => new JsonObject { ["url"] = url, ["title"] = title, ["state"] = state };
+    private static JsonNode Link(string url, string title, string state, string? mergePrompt = null)
+    {
+        var link = new JsonObject { ["url"] = url, ["title"] = title, ["state"] = state };
+        if (mergePrompt is not null) link["mergePrompt"] = mergePrompt;
+        return link;
+    }
     private static string? Text(JsonNode? node) => node is JsonValue value && value.TryGetValue<string>(out var text) ? text : null;
     private static bool Flag(JsonNode? node) => node is JsonValue value && value.TryGetValue<bool>(out var flag) && flag;
     private static IEnumerable<JsonObject> Rows(JsonNode? node) => node is JsonArray rows ? rows.OfType<JsonObject>() : [];
     internal static ChatPullRequest[] PullRequests(JsonNode summary) => Rows(summary["pullRequests"])
         .Where(pr => Text(pr["url"]) is { } url && ChatPullRequests.ValidUrl(url) && Text(pr["state"]) is "OPEN" or "CLOSED" or "MERGED")
-        .Select(pr => new ChatPullRequest(Text(pr["url"])!, Text(pr["title"]) ?? Text(pr["url"])!, Text(pr["state"])!)).ToArray();
+        .Select(pr => new ChatPullRequest(Text(pr["url"])!, Text(pr["title"]) ?? Text(pr["url"])!, Text(pr["state"])!, MergePrompt: Text(pr["mergePrompt"]))).ToArray();
     internal static ChatIssue[] Issues(JsonNode summary) => Rows(summary["issues"])
         .Where(issue => Text(issue["url"]) is { } url && ChatIssues.ValidUrl(url) && Text(issue["state"]) is "OPEN" or "CLOSED")
         .Select(issue => new ChatIssue(Text(issue["url"])!, Text(issue["title"]) ?? Text(issue["url"])!, Text(issue["state"])!)).ToArray();

@@ -16,6 +16,8 @@ public sealed class RemoteHostClient : IDisposable
     public string Status { get; private set; } = "Connecting…";
     public bool Connected => connection is not null;
     public IReadOnlyList<AgentProvider> Providers { get; private set; } = [];
+    // Requests the host supports beyond the original protocol (SessionService.Features).
+    public IReadOnlySet<string> Features { get; private set; } = new HashSet<string>();
     public event Action? CatalogChanged;
     public event Action? StatusChanged;
     private readonly Func<bool> allowAll;
@@ -153,6 +155,7 @@ public sealed class RemoteHostClient : IDisposable
             if (result is null || lifetime.IsCancellationRequested) return;
             Providers = AgentProviders.All.Select(p => p.Provider).Where(p => result["providers"] is JsonArray providers
                 ? providers.Any(v => v?.GetValue<string>() == p.ToString()) : !AgentProviders.IsAdditional(p)).ToArray();
+            Features = RemoteQueue.Features(result);
             await NotifyPending(result);
             var json = result.ToJsonString();
             if (json == catalogJson) return;

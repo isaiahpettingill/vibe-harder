@@ -26,30 +26,4 @@ internal static class RemoteIndicatorViews
             } });
         }
     }
-
-    internal static void ShowGitHub(StackPanel rows, JsonNode? summary, Func<Uri, Task> open, bool hideIssues = false)
-    {
-        rows.Children.Clear();
-        if (summary is null) return;
-        foreach (var url in RemoteChatIndicators.Waits(summary))
-            Add(url, "Waiting for checks · " + url["https://github.com/".Length..].Replace("/pull/", " #", StringComparison.Ordinal), AppIcons.Create("schedule"));
-        foreach (var pr in RemoteChatIndicators.PullRequests(summary))
-            Add(pr.Url, Title(pr.Url, pr.Title), MainView.PullRequestIcon(pr));
-        if (!hideIssues)
-            foreach (var issue in RemoteChatIndicators.Issues(summary))
-                Add(issue.Url, Title(issue.Url, issue.Title), AppIcons.Create(issue.State == "CLOSED" ? "issue-closed" : "issue-opened"));
-
-        static string Title(string url, string title) => "#" + url[(url.LastIndexOf('/') + 1)..] + " · " + title;
-        void Add(string url, string title, Control icon)
-        {
-            var label = new TextBlock { Text = title, TextTrimming = TextTrimming.CharacterEllipsis };
-            Grid.SetColumn(label, 1);
-            var content = new Grid { ColumnDefinitions = new("Auto,*"), ColumnSpacing = 6, Children = { icon, label } };
-            var button = new Button { Content = content, HorizontalAlignment = HorizontalAlignment.Stretch,
-                HorizontalContentAlignment = HorizontalAlignment.Stretch, Padding = new Thickness(4, 2) };
-            ToolTip.SetTip(button, url);
-            button.Click += async (_, _) => await open(new Uri(url));
-            rows.Children.Add(button);
-        }
-    }
 }

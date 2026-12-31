@@ -59,7 +59,8 @@ public class RemoteCatalogTests
         {
             var visible = Assert.Single(paired.PullRequests);
             Assert.Equal((pr, state), (visible.Url, visible.State));
-            Assert.Null(visible.MergePrompt);
+            // Paired devices edit the prompt, so they receive it with the open request.
+            Assert.Equal("Host-only continuation", visible.MergePrompt);
         }
         Assert.Equal(issue, Assert.Single(paired.Issues).Url);
         Assert.Equal("https://github.com/org/repo/pull/53", Assert.Single(paired.RemotePullRequestWaits));

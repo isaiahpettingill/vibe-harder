@@ -89,28 +89,6 @@ public sealed partial class RemoteView : UserControl, IDisposable
     }
     // The same composer as the desktop chat pane.
     private readonly ChatComposer chatComposer = new(remote: true, "Message the agent…");
-    private readonly StackPanel githubIndicatorRows = new() { Name = "RemoteGitHubIndicators", Spacing = 2 };
-    private ScrollViewer? githubIndicators;
-    private string? indicatorSnapshot;
-    private JsonNode? indicatorSummary;
-    internal void RefreshIssueVisibility() => UpdateIndicators(indicatorSummary);
-
-    private void UpdateIndicators(JsonNode? summary)
-    {
-        indicatorSummary = summary;
-        var hideIssues = preferences?.Setting(MainView.HideIssuesKey) == "1";
-        var snapshot = summary is null ? null : hideIssues + "\n" + string.Join("\n", new[] { "pullRequests", "issues", "pullRequestWaits", "hookWaits", "scheduled", "scheduledSends" }.Select(key => summary[key]?.ToJsonString()));
-        if (snapshot == indicatorSnapshot) return;
-        indicatorSnapshot = snapshot;
-        RemoteIndicatorViews.ShowGitHub(githubIndicatorRows, summary, async uri =>
-        {
-            if (TopLevel.GetTopLevel(this)?.Launcher is { } launcher) await launcher.LaunchUriAsync(uri);
-        }, hideIssues);
-        if (githubIndicators is not null) githubIndicators.IsVisible = githubIndicatorRows.Children.Count > 0;
-        chatComposer.HookPanel.ShowHooks(summary is null ? [] : RemoteChatIndicators.Hooks(summary));
-        RemoteIndicatorViews.ShowScheduled(chatComposer, summary is null ? 0 : RemoteChatIndicators.ScheduledCount(summary),
-            summary is null ? [] : RemoteChatIndicators.Scheduled(summary));
-    }
     private TextBlock attachmentError => chatComposer.AttachmentError;
     private IconButton send => chatComposer.SendButton;
     private StackPanel queuedMessages => chatComposer.QueueItems;
@@ -341,7 +319,7 @@ public sealed partial class RemoteView : UserControl, IDisposable
         var owner = chatRows.FirstOrDefault(c => c?["id"]?.GetValue<string>() == id)?["workspaceId"]?.GetValue<string>();
         if (owner is not null) workspaces.SelectedItem = workspaces.Items.OfType<RemoteItem>().FirstOrDefault(w => w.Id == owner);
         if (userInitiated) RememberChat(id);
-        ApplyColors(); UpdateEmptyState(); RefreshOutline();
+        chatState = null; ApplyColors(); UpdateEmptyState(); UpdateChatHeader(); RefreshOutline();
     }
     private (string Id, DateTimeOffset Until)? sharedChatAwaitingCatalog;
     internal bool StageMobileShare(string id, MobileShare share)
@@ -390,14 +368,14 @@ public sealed partial class RemoteView : UserControl, IDisposable
         this.downloads = downloads ?? new RemoteDownloads();
         this.allowAll = allowAll ?? (() => false); this.activate = activate;
         this.host = host;
-        var panel = new Grid { RowDefinitions = new("Auto,*,Auto,Auto,Auto"), Margin = new Thickness(12) };
+        var panel = new Grid { RowDefinitions = new("Auto,Auto,*,Auto,Auto,Auto,Auto"), Margin = new Thickness(12) };
         var connectionNotice = new Grid { Name = "RemoteConnectionNotice", ColumnDefinitions = new("*,Auto"), Margin = new Thickness(0, 0, 0, 6) };
         connectionNotice.Bind(IsVisibleProperty, status.GetObservable(IsVisibleProperty));
         var connectionText = new TextBlock { FontSize = 11, TextWrapping = Avalonia.Media.TextWrapping.Wrap, VerticalAlignment = VerticalAlignment.Center };
         connectionText.Bind(TextBlock.TextProperty, status.GetObservable(TextBlock.TextProperty)); connectionNotice.Children.Add(connectionText);
         var retry = new IconButton { Icon = "refresh", Label = "Retry connection" }; retry.Click += (_, _) => ReconnectHost(); Grid.SetColumn(retry, 1); connectionNotice.Children.Add(retry);
-        var remoteHeader = new Grid { ColumnDefinitions = new("*,Auto,Auto,Auto"), Margin = new Thickness(0, 0, 0, 6) };
-        remoteHeader.Children.Add(new StackPanel { Children = { new TextBlock { Text = host.Name, VerticalAlignment = VerticalAlignment.Center }, connectionNotice } });
+        var remoteHeader = new Grid { ColumnDefinitions = new("*,Auto"), Margin = new Thickness(0, 0, 0, 6) };
+        remoteHeader.Children.Add(new StackPanel { Children = { workspaceHeading, chatStatus, connectionNotice } });
         var copyChat = new IconButton { Name = "RemoteCopyChat", Icon = "copy", Label = "Copy whole chat" };
         copyChat.Click += async (_, _) =>
         {
@@ -405,26 +383,14 @@ public sealed partial class RemoteView : UserControl, IDisposable
             copyChat.IsEnabled = false;
             try
             {
-                var text = new System.Text.StringBuilder();
-                var after = -1;
-                while (!lifetime.IsCancellationRequested)
-                {
-                    var page = await Call(new JsonObject { ["method"] = "chat/export", ["chatId"] = id, ["after"] = after });
-                    if (page is null) throw new IOException("Could not retrieve the complete chat. Reconnect and try again.");
-                    foreach (var item in page["messages"]!.AsArray()) text.Append(item!["label"]!.GetValue<string>()).Append('\n').Append(item["text"]!.GetValue<string>()).Append("\n\n");
-                    if (page["after"] is null) break;
-                    var next = page["after"]!.GetValue<int>();
-                    if (next <= after) throw new IOException("The host returned a repeated chat page.");
-                    after = next;
-                }
-                lifetime.Token.ThrowIfCancellationRequested();
-                await clipboard.SetTextAsync(text.ToString());
+                var content = await RemoteTranscript.Export(request => { request["chatId"] = id; return Call(request); }, lifetime.Token);
+                if (OperatingSystem.IsBrowser()) await clipboard.SetTextAsync(content.Plain);
+                else await RichClipboard.Set(clipboard, content.Plain, content.Html);
             }
             catch (OperationCanceledException) when (lifetime.IsCancellationRequested) { }
             catch (Exception error) { status.IsVisible = true; status.Text = "Could not copy chat: " + error.Message; }
             finally { copyChat.IsEnabled = true; }
         };
-        Grid.SetColumn(copyChat, 3); remoteHeader.Children.Add(copyChat);
         var copyProviderId = new IconButton { Name = "RemoteCopyProviderChatId", Icon = "collapse-all-compact", Label = "Copy provider chat ID" };
         copyProviderId.Click += async (_, _) =>
         {
@@ -436,20 +402,19 @@ public sealed partial class RemoteView : UserControl, IDisposable
             }
             catch (Exception error) { status.IsVisible = true; status.Text = "Could not copy provider chat ID: " + error.Message; }
         };
-        remoteHeader.ColumnDefinitions.Add(new ColumnDefinition(GridLength.Auto)); Grid.SetColumn(copyProviderId, remoteHeader.ColumnDefinitions.Count - 1); remoteHeader.Children.Add(copyProviderId);
-        var searchChat = new IconButton { Icon = "search", Label = "Search in chat (Ctrl+F)" };
+        var searchChat = new IconButton { Name = "RemoteSearchChat", Icon = "search", Label = "Search in chat (Ctrl+F)" };
         searchChat.Click += (_, _) => OpenChatSearch();
-        remoteHeader.ColumnDefinitions.Add(new ColumnDefinition(GridLength.Auto)); Grid.SetColumn(searchChat, remoteHeader.ColumnDefinitions.Count - 1); remoteHeader.Children.Add(searchChat);
         var forkChat = new IconButton { Name = "RemoteForkChat", Icon = "fork", Label = "Fork chat" };
-        forkChat.Click += async (_, _) => await ShowHistoryActions(forkChat, null); Grid.SetColumn(forkChat, 1); remoteHeader.Children.Add(forkChat);
-        openTerminal.Click += async (_, _) => await ShowTerminal(); Grid.SetColumn(openTerminal, 2); remoteHeader.Children.Add(openTerminal); panel.Children.Add(remoteHeader);
+        forkChat.Click += async (_, _) => await ShowHistoryActions(forkChat, null);
+        openTerminal.Click += async (_, _) => await ShowTerminal(); Grid.SetColumn(openTerminal, 1); remoteHeader.Children.Add(openTerminal); panel.Children.Add(remoteHeader);
+        var heading = BuildChatHeader(searchChat, copyChat, copyProviderId, forkChat); Grid.SetRow(heading, 1); panel.Children.Add(heading); UpdateChatHeader();
         openTerminal.IsEnabled = workspaces.SelectedItem is not null;
-        workspaces.SelectionChanged += (_, _) => { openTerminal.IsEnabled = workspaces.SelectedItem is not null; if (workspaces.SelectedItem is RemoteItem owner) switchTerminalWorkspace?.Invoke(owner.Id); ApplyColors(); };
+        workspaces.SelectionChanged += (_, _) => { openTerminal.IsEnabled = workspaces.SelectedItem is not null; if (workspaces.SelectedItem is RemoteItem owner) switchTerminalWorkspace?.Invoke(owner.Id); ApplyColors(); UpdateChatHeader(); };
         workspaces.SelectionChanged += (_, _) => FilterChats();
-        var split = new Grid { ColumnDefinitions = new("0,0,*"), RowDefinitions = new("Auto,*") }; Grid.SetRow(split, 1); panel.Children.Add(split);
+        var split = new Grid { ColumnDefinitions = new("0,0,*"), RowDefinitions = new("Auto,*") }; Grid.SetRow(split, 2); panel.Children.Add(split);
         chats.SelectionChanged += (_, _) => { if (!refreshing && chats.SelectedItem is RemoteItem selected && chatId != selected.Id) SelectChat(selected.Id); };
         chats.IsVisible = false; split.Children.Add(chats); var divider = new GridSplitter { Width = 5, HorizontalAlignment = HorizontalAlignment.Stretch, IsVisible = false }; Grid.SetColumn(divider, 1); split.Children.Add(divider);
-        output = new ListBox { AutoScrollToSelectedItem = false, ItemsSource = messages, ItemsPanel = new FuncTemplate<Panel?>(() => new TranscriptPanel()), Background = Avalonia.Media.Brushes.Transparent, ItemTemplate = new FuncDataTemplate<Message>((message, _) => { var view = new MessageView { Margin = new Thickness(8) }; view.DataContextChanged += (_, _) => view.Message = view.DataContext as Message; return view; }, true) };
+        output = new ListBox { AutoScrollToSelectedItem = false, ItemsSource = messages, ItemsPanel = new FuncTemplate<Panel?>(() => new TranscriptPanel()), Background = Avalonia.Media.Brushes.Transparent, ItemTemplate = new FuncDataTemplate<Message>((_, _) => TranscriptItem(), true) };
         output.ItemContainerTheme = (Avalonia.Styling.ControlTheme)Application.Current!.Resources["TranscriptItemTheme"]!;
         ScrollViewer.SetVerticalScrollBarVisibility(output, OperatingSystem.IsAndroid() ? Avalonia.Controls.Primitives.ScrollBarVisibility.Hidden : Avalonia.Controls.Primitives.ScrollBarVisibility.Visible);
         ScrollViewer.SetAllowAutoHide(output, false);
@@ -486,11 +451,13 @@ public sealed partial class RemoteView : UserControl, IDisposable
         approvals.Children.CollectionChanged += (_, _) => UpdateSendAction();
         var approvalScroll = new ScrollViewer { Content = approvals, MaxHeight = 180 };
         panel.SizeChanged += (_, _) => approvalScroll.MaxHeight = Math.Clamp(panel.Bounds.Height * .35, 64, 220);
-        githubIndicators = new ScrollViewer { Content = githubIndicatorRows, MaxHeight = 120, IsVisible = false };
-        Grid.SetRow(githubIndicators, 2); panel.Children.Add(githubIndicators);
+        pullRequestScroll = new ScrollViewer { Content = pullRequestRows, MaxHeight = 120, IsVisible = false, Margin = new Thickness(2, 2, 2, 4) };
+        issueScroll = new ScrollViewer { Content = issueRows, MaxHeight = 120, IsVisible = false, Margin = new Thickness(2, 2, 2, 4) };
         Grid.SetRow(approvalScroll, 3); panel.Children.Add(approvalScroll);
+        Grid.SetRow(pullRequestScroll, 4); panel.Children.Add(pullRequestScroll);
+        Grid.SetRow(issueScroll, 5); panel.Children.Add(issueScroll);
         queuedMessages.Children.CollectionChanged += (_, _) => { var count = queuedMessages.Children.Count; queuePanel.IsVisible = count > 0; queuePanel.Header = $"{count} queued message{(count == 1 ? "" : "s")}"; };
-        var input = chatComposer; Grid.SetRow(input, 4); panel.Children.Add(input);
+        var input = chatComposer; Grid.SetRow(input, 6); panel.Children.Add(input);
         chatComposer.OpenAttachment += attachment => _ = OpenAttachment(attachment);
         chatComposer.RemoveAttachment += attachment => { attachments.Remove(attachment); if (attachment.Reference is { } reference) composer.Text = composer.Text.Replace(reference, "", StringComparison.Ordinal); RefreshAttachments(); };
         slashCommands.PointerReleased += (_, _) => InsertSlashCommand();
@@ -633,12 +600,16 @@ public sealed partial class RemoteView : UserControl, IDisposable
                 var known = new JsonObject();
                 // Hosts before row-counted windows accept at most one window of revisions.
                 foreach (var message in messages.TakeLast(Chat.HistoryPageSize)) if (messageRevisions.TryGetValue(message.Id, out var revision)) known[message.Id] = revision;
-                var result = await Call(new() { ["method"] = "chat", ["chatId"] = id, ["activate"] = activateSelectedChat, ["knownMessages"] = known }); if (presentationSleeping || result is null || id != chatId) return;
+                // A poll for a chat closed or deleted meanwhile must not leave its error in the connection notice.
+                var result = await Call(new() { ["method"] = "chat", ["chatId"] = id, ["activate"] = activateSelectedChat, ["knownMessages"] = known }, quiet: true,
+                    failed: message => { if (id == chatId) { status.IsVisible = true; status.Text = message; } });
+                if (presentationSleeping || result is null || id != chatId) return;
                 activateSelectedChat = false;
                 messageProvider = Enum.TryParse<AgentProvider>(result["provider"]?.GetValue<string>(), out var provider) && Enum.IsDefined(provider) ? provider : null;
                 status.Text = result["status"]?.GetValue<string>() + " · " + result["queued"] + " queued";
                 status.IsVisible = false;
                 busy = result["busy"]?.GetValue<bool>() == true; preparing = result["preparing"]?.GetValue<bool>() ?? (busy && (result["status"]?.GetValue<string>() is { } state && (state.StartsWith("Loading") || state.StartsWith("Connecting") || state.StartsWith("Reconnecting")))); UpdateSendAction();
+                chatState = result; UpdateChatHeader();
                 UpdateRemoteQueue(result);
                 UpdateIndicators(result);
                 timer.Interval = TimeSpan.FromMilliseconds(busy || preparing ? 250 : 2000);
@@ -773,36 +744,17 @@ public sealed partial class RemoteView : UserControl, IDisposable
         }
         finally { sending = false; UpdateSendAction(); }
     }
-    private void UpdateRemoteQueue(JsonNode result)
-    {
-        var queue = result["queue"]?.AsArray() ?? [];
-        var supported = result["canSteer"]?.GetValue<bool>() == true;
-        var json = queue.ToJsonString();
-        if (json == queueJson && supported == canSteer) return;
-        queueJson = json; canSteer = supported; queuedMessages.Children.Clear();
-        foreach (var item in queue)
-        {
-            var id = item!["id"]!.GetValue<string>(); var chat = chatId;
-            var row = new Grid { ColumnDefinitions = new("*,Auto,Auto,Auto,Auto"), Margin = new Thickness(2) };
-            row.Children.Add(new TextBlock { Text = item["text"]?.GetValue<string>() is { Length: > 0 } text ? text : item["attachments"] + " attachments", TextTrimming = Avalonia.Media.TextTrimming.CharacterEllipsis, VerticalAlignment = VerticalAlignment.Center, MaxLines = 2, FontSize = 11 });
-            var steer = new IconButton { Name = "RemoteSteerQueued", Icon = "steer", Label = "Steer with queued message", IsVisible = supported };
-            var remove = new IconButton { Icon = "remove", Label = "Remove queued message" };
-            var edit = new IconButton { Icon = "edit", Label = "Edit queued message" };
-            var sendNow = new IconButton { Icon = "send", Label = "Send now (interrupt current turn)" };
-            edit.Click += (_, _) =>
-            {
-                var popup = new Flyout(); var input = new TextBox { Text = item["text"]?.GetValue<string>() ?? "", AcceptsReturn = true, TextWrapping = Avalonia.Media.TextWrapping.Wrap, MinWidth = 240, MaxWidth = 420, MaxHeight = 200 };
-                var save = new Button { Content = "Save" };
-                save.Click += async (_, _) => { save.IsEnabled = false; try { if (await Call(new() { ["method"] = "queue/edit", ["chatId"] = chat, ["queueId"] = id, ["text"] = input.Text ?? "" }) is not null) popup.Hide(); } finally { save.IsEnabled = true; } };
-                popup.Content = new StackPanel { Spacing = 8, Children = { input, save } }; popup.ShowAt(edit); input.Focus();
-            };
-            sendNow.Click += async (_, _) => { sendNow.IsEnabled = false; try { await Call(new() { ["method"] = "queue/send", ["chatId"] = chat, ["queueId"] = id }); } finally { sendNow.IsEnabled = true; } };
-            steer.Click += async (_, _) => { steer.IsEnabled = false; await Call(new() { ["method"] = "queue/steer", ["chatId"] = chat, ["queueId"] = id }); steer.IsEnabled = true; };
-            remove.Click += async (_, _) => await Call(new() { ["method"] = "queue/remove", ["chatId"] = chat, ["queueId"] = id });
-            Grid.SetColumn(remove, 1); row.Children.Add(remove); Grid.SetColumn(edit, 2); row.Children.Add(edit); Grid.SetColumn(steer, 3); row.Children.Add(steer); Grid.SetColumn(sendNow, 4); row.Children.Add(sendNow); queuedMessages.Children.Add(row);
-        }
-    }
     private Message ReadMessage(JsonNode row) => RemoteTranscript.Read(row, messageProvider);
+    // The desktop transcript's row: the message, then previews of its image attachments.
+    private Control TranscriptItem()
+    {
+        var view = new MessageView();
+        var files = new ItemsControl { ItemTemplate = new FuncDataTemplate<Attachment>((attachment, _) => attachment is null ? null : new AttachmentPreview { Attachment = attachment }) };
+        var item = new Border { BorderThickness = new Thickness(0, 0, 0, 1), Padding = new Thickness(0, 10, 0, 12), Child = new StackPanel { Spacing = 6, Children = { view, files } } };
+        item.Bind(Border.BorderBrushProperty, this.GetResourceObservable("AppBorder"));
+        item.DataContextChanged += (_, _) => { var message = item.DataContext as Message; view.Message = message; files.ItemsSource = message?.Attachments; };
+        return item;
+    }
     private void ApplyMessages(JsonArray rows)
     {
         if (!presentationSleeping) RemoteTranscript.Apply(rows, messages, messageRevisions, messageProvider);
@@ -816,7 +768,7 @@ public sealed partial class RemoteView : UserControl, IDisposable
         using var attempt = CancellationTokenSource.CreateLinkedTokenSource(lifetime.Token);
         connectAttempt = attempt; attempt.CancelAfter(TimeSpan.FromSeconds(30));
         status.IsVisible = true; status.Text = hostOffline ? "Offline · checking connection…" : "Connecting…";
-        UpdateSendAction();
+        UpdateSendAction(); UpdateChatHeader();
         RemoteConnection? candidate = null;
         try { candidate = new RemoteConnection(host); await candidate.Connect(attempt.Token); attempt.Token.ThrowIfCancellationRequested(); connection = candidate; hostOffline = false; status.Text = "Connected"; status.IsVisible = false; await RefreshList(); if (connection is not null) reconnectFailures = 0; }
         catch (Exception error)
@@ -832,7 +784,7 @@ public sealed partial class RemoteView : UserControl, IDisposable
         }
         finally
         {
-            connectAttempt = null; connecting = false;
+            connectAttempt = null; connecting = false; UpdateChatHeader();
             if (connection is null) reconnectAfter = DateTimeOffset.UtcNow.AddSeconds(Math.Min(30, Math.Pow(2, Math.Min(reconnectFailures++, 5))));
             if (reconnectRequested && !connectionSuspended && !connectionCollapsed && !lifetime.IsCancellationRequested) _ = Connect();
         }
@@ -843,6 +795,7 @@ public sealed partial class RemoteView : UserControl, IDisposable
         var result = await Call(new() { ["method"] = "list" }); if (result is null || lifetime.IsCancellationRequested) return;
         enabledProviders = AgentProviders.All.Where(p => result["providers"] is JsonArray providers ? providers.Any(v => v?.GetValue<string>() == p.Provider.ToString()) : !AgentProviders.IsAdditional(p.Provider)).ToArray();
         chatRows = result["chats"]!.AsArray();
+        hostFeatures = RemoteQueue.Features(result);
         if (result["permissions"] is JsonArray pending)
         {
             foreach (var permission in pending.OfType<JsonObject>())
@@ -907,11 +860,11 @@ public sealed partial class RemoteView : UserControl, IDisposable
             chatId = null; RefreshAttachments(); chatComposer.RefreshPromptDocuments?.Invoke(); busy = false; preparing = false; UpdateSendAction(); UpdateIndicators(null); queuedMessages.Children.Clear(); queueJson = ""; messages.Clear(); configs.Children.Clear(); approvals.Children.Clear();
             optionRows.Children.Clear(); chatComposer.OptionsSummary.IsVisible = false; CloseOptions(); configJson = "";
         }
-        UpdateEmptyState();
+        UpdateEmptyState(); UpdateChatHeader();
     }
     private Task<JsonNode?> Call(JsonObject request) => Call(request, quiet: false);
     // Quiet calls leave the status line alone when the host rejects the request.
-    private async Task<JsonNode?> Call(JsonObject request, bool quiet)
+    private async Task<JsonNode?> Call(JsonObject request, bool quiet, Action<string>? failed = null)
     {
         if (connectionCollapsed || connectionSuspended || lifetime.IsCancellationRequested) return null;
         var client = connection;
@@ -921,6 +874,7 @@ public sealed partial class RemoteView : UserControl, IDisposable
         try { var result = await client.Request(request, timeout.Token); return !lifetime.IsCancellationRequested && !connectionCollapsed && !connectionSuspended && ReferenceEquals(connection, client) ? result : null; }
         catch (RemoteOperationException error)
         {
+            failed?.Invoke(error.Message);
             // A host from before shared terminals does not list them; the terminal falls back quietly.
             if (quiet || request["method"]?.GetValue<string>() == "terminal/list") return null;
             status.IsVisible = true; status.Text = error.Message;
@@ -959,12 +913,12 @@ public sealed partial class RemoteView : UserControl, IDisposable
         if (await Call(new() { ["method"] = "archive", ["chatId"] = id, ["archived"] = false }) is null) throw new IOException("Could not unarchive chat. Reconnect and try again.");
         await RefreshList();
     }
-    public async Task<string?> DeleteArchivedChat(string id)
+    public async Task<string?> DeleteChat(string id)
     {
         var result = await Call(new() { ["method"] = "delete", ["chatId"] = id }) ?? throw new IOException("Could not delete chat. Reconnect and try again.");
         if (result["deleted"]?.GetValue<bool>() != true) throw new IOException("The host did not confirm deletion.");
         draftAttachments.Remove(id);
-        if (chatId == id) { chatId = null; RefreshAttachments(); chatComposer.RefreshPromptDocuments?.Invoke(); UpdateIndicators(null); messages.Clear(); messageRevisions.Clear(); busy = preparing = false; UpdateSendAction(); }
+        if (chatId == id) { chatId = null; RefreshAttachments(); chatComposer.RefreshPromptDocuments?.Invoke(); UpdateIndicators(null); queuedMessages.Children.Clear(); queueJson = ""; messages.Clear(); messageRevisions.Clear(); busy = preparing = false; UpdateSendAction(); UpdateEmptyState(); UpdateChatHeader(); }
         await RefreshList();
         return result["warning"]?.GetValue<string>();
     }

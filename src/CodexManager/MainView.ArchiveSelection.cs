@@ -117,7 +117,7 @@ public partial class MainView
                     if (!target.Chat.Archived) { archivedSelection.Remove(key); continue; }
                     if (delete)
                     {
-                        var warning = target.Remote is { } remote ? await remote.DeleteArchivedChat(target.Chat.Id)
+                        var warning = target.Remote is { } remote ? await remote.DeleteChat(target.Chat.Id)
                             : target.Chat.IsRemote ? await RemoteDeleteChat(target.Chat)
                             : await DeleteChatCore(target.Chat, workspaces.Single(w => w.Id == target.Chat.WorkspaceId));
                         if (warning is not null) warnings.Add(target.Chat.Title + ": " + warning);

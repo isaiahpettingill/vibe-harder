@@ -1,7 +1,6 @@
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using Avalonia.Threading;
-using Markdig;
 
 namespace CodexManager;
 
@@ -145,11 +144,7 @@ public sealed class RemoteChatSession : IChatSession
         if (json == queueJson) return;
         queueJson = json;
         chat.QueuedInputs.Clear();
-        // The host keeps queued attachments; placeholders only carry their count to the pane.
-        foreach (var item in result["queue"]?.AsArray() ?? [])
-            chat.QueuedInputs.Add(new PendingInput(item!["text"]?.GetValue<string>() ?? "",
-                Enumerable.Range(0, item["attachments"]?.GetValue<int>() ?? 0).Select(i => new Attachment("Attachment " + (i + 1), "application/octet-stream", "")).ToArray())
-            { Id = item["id"]!.GetValue<string>() });
+        foreach (var input in RemoteQueue.Read(result)) chat.QueuedInputs.Add(input);
     }
     private Message ReadMessage(JsonNode row) => RemoteTranscript.Read(row, chat.Provider);
     private void ApplyMessages(JsonArray rows)
@@ -218,6 +213,21 @@ public sealed class RemoteChatSession : IChatSession
     }
     public void RemoveQueued(PendingInput input) => _ = Try(new() { ["method"] = "queue/remove", ["queueId"] = input.Id });
     public async Task EditQueued(PendingInput input, string text) => await Try(new() { ["method"] = "queue/edit", ["queueId"] = input.Id, ["text"] = text });
+    // Reads a queued message whole, with its attachments, to edit it in the composer; the caller
+    // removes it once it is there. Hosts without this edit only the text in place.
+    public bool CanReadQueued => host.Features.Contains(SessionService.QueueReadFeature);
+    public bool CanChangeGitHub => host.Features.Contains(SessionService.GitHubFeature);
+    public async Task<PendingInput> ReadQueued(PendingInput input) =>
+        RemoteQueue.Recovered(await Call(new() { ["method"] = "queue/read", ["queueId"] = input.Id }) ?? throw new IOException(host.LastError ?? "The host did not respond."));
+    // Editors stay open with what was typed when the host does not accept a change.
+    public Task<bool> SetMergePrompt(string url, string? prompt) => Accepted(new() { ["method"] = "pullRequest/mergePrompt", ["url"] = url, ["prompt"] = prompt ?? "" });
+    public Task<bool> DismissPullRequest(string url) => Accepted(new() { ["method"] = "pullRequest/dismiss", ["url"] = url });
+    public Task<bool> HideIssue(string url) => Accepted(new() { ["method"] = "issue/dismiss", ["url"] = url });
+    private async Task<bool> Accepted(JsonObject request)
+    {
+        try { await Required(request, "The host did not respond."); return true; }
+        catch (IOException error) { chat.Status = error.Message; Changed?.Invoke(); return false; }
+    }
     public async Task<bool> Steer(PendingInput input)
     {
         if (chat.QueuedInputs.Any(q => q.Id == input.Id))
@@ -258,27 +268,7 @@ public sealed class RemoteChatSession : IChatSession
         var result = await Call(new() { ["method"] = "chat/search", ["query"] = query }) ?? throw new IOException(host.LastError ?? "Search is unavailable. Reconnect and try again.");
         return result.AsArray().Select(h => new ChatSearchHit(h!["id"]!.GetValue<string>(), h["sequence"]!.GetValue<int>(), h["preview"]?.GetValue<string>() ?? "")).ToArray();
     }
-    public async Task<(string Plain, string Html)> Export()
-    {
-        var plain = new System.Text.StringBuilder(); var html = new System.Text.StringBuilder();
-        var pipeline = new Markdig.MarkdownPipelineBuilder().UseAdvancedExtensions().DisableHtml().Build();
-        var after = -1;
-        while (true)
-        {
-            var page = await Call(new() { ["method"] = "chat/export", ["after"] = after }) ?? throw new IOException("Could not retrieve the complete chat. Reconnect and try again.");
-            foreach (var item in page["messages"]!.AsArray())
-            {
-                var label = item!["label"]!.GetValue<string>(); var text = item["text"]!.GetValue<string>();
-                plain.Append(label).Append('\n').Append(text).Append("\n\n");
-                html.Append("<h3>").Append(System.Net.WebUtility.HtmlEncode(label)).Append("</h3>").Append(Markdig.Markdown.ToHtml(text, pipeline));
-            }
-            if (page["after"] is null) break;
-            var next = page["after"]!.GetValue<int>();
-            if (next <= after) throw new IOException("The host returned a repeated chat page.");
-            after = next;
-        }
-        return (plain.ToString(), html.ToString());
-    }
+    public Task<(string Plain, string Html)> Export() => RemoteTranscript.Export(Call, CancellationToken.None);
 
     public ValueTask DisposeAsync()
     {

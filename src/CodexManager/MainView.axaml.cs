@@ -664,38 +664,31 @@ public partial class MainView : UserControl
         queueChat = current; displayedQueue = inputs; QueueItems.Children.Clear();
         if (current is not { } chat || workspace is not { } owner) return;
         foreach (var input in inputs)
-        {
-            var row = new Grid { ColumnDefinitions = new("*,Auto,Auto,Auto,Auto"), Margin = new Thickness(2) };
-            row.Children.Add(new TextBlock { Text = input.Text.Length > 0 ? CodexAsyncQuestions.Display(input.Text) : $"{input.Attachments.Length} attachments", TextTrimming = TextTrimming.CharacterEllipsis, MaxLines = 2, VerticalAlignment = VerticalAlignment.Center, FontSize = 11 });
-            void Action(int column, string icon, string label, Func<Task> action)
-            {
-                var button = new IconButton { Icon = icon, Label = label, Name = icon == "steer" ? "SteerQueued" : null, IsVisible = icon != "steer" || canSteer };
-                button.Click += async (_, _) => await action(); Grid.SetColumn(button, column); row.Children.Add(button);
-            }
-            Action(1, "remove", "Remove queued message", () => { Runtime(chat, owner).RemoveQueued(input); return Task.CompletedTask; });
-            Action(2, "edit", "Edit queued message", () =>
-            {
-                if (Runtime(chat, owner) is RemoteChatSession remote) { EditRemoteQueued(remote, input, row); return Task.CompletedTask; }
-                Runtime(chat, owner).RemoveQueued(input); chat.RecoverInput(input); if (ReferenceEquals(chat, current)) { Composer.Text = chat.Draft; Composer.Focus(); }
-                store.Save(chat); return Task.CompletedTask;
-            });
-            Action(3, "steer", "Steer current turn (when supported by ACP)", async () =>
-            {
-                var runtime = Runtime(chat, owner);
-                if (await runtime.Steer(input)) runtime.RemoveQueued(input);
-                else { chat.Status = "Message remains queued — steering unavailable or not accepted"; UpdateControls(); }
-            });
-            Action(4, "send", "Send now (interrupt current turn)", () => Runtime(chat, owner).SendQueuedNow(input));
-            QueueItems.Children.Add(row);
-        }
+            QueueItems.Children.Add(QueuedMessageRows.Row(input, canSteer, new(
+                () => { Runtime(chat, owner).RemoveQueued(input); return Task.CompletedTask; },
+                anchor => EditQueued(chat, owner, input, anchor),
+                async () =>
+                {
+                    var runtime = Runtime(chat, owner);
+                    if (await runtime.Steer(input)) runtime.RemoveQueued(input);
+                    else { chat.Status = "Message remains queued — steering unavailable or not accepted"; UpdateControls(); }
+                },
+                () => Runtime(chat, owner).SendQueuedNow(input))));
     }
-    private static void EditRemoteQueued(RemoteChatSession remote, PendingInput input, Control anchor)
+    // Editing moves the message back into the composer, local or remote alike.
+    private async Task EditQueued(Chat chat, Workspace owner, PendingInput input, Control anchor)
     {
-        var popup = new Flyout();
-        var text = new TextBox { Text = input.Text, AcceptsReturn = true, TextWrapping = TextWrapping.Wrap, MinWidth = 240, MaxWidth = 420, MaxHeight = 200 };
-        var save = new Button { Content = "Save" };
-        save.Click += async (_, _) => { save.IsEnabled = false; try { await remote.EditQueued(input, text.Text ?? ""); popup.Hide(); } finally { save.IsEnabled = true; } };
-        popup.Content = new StackPanel { Spacing = 8, Children = { text, save } }; popup.ShowAt(anchor); text.Focus();
+        var runtime = Runtime(chat, owner); var queued = input;
+        if (runtime is RemoteChatSession remote)
+        {
+            if (!remote.CanReadQueued) { QueuedMessageRows.EditInPlace(anchor, input.Text, text => remote.EditQueued(input, text)); return; }
+            try { input = await remote.ReadQueued(input); }
+            catch (IOException error) { StatusText.Text = "Could not edit the queued message: " + error.Message; return; }
+        }
+        // Removed only once it is in the draft, so a lost reply cannot lose the message.
+        chat.RecoverInput(input); runtime.RemoveQueued(queued);
+        if (ReferenceEquals(chat, current)) { Composer.Text = chat.Draft; Composer.CaretIndex = Composer.Text.Length; Composer.Focus(); }
+        store.Save(chat); UpdateControls();
     }
     private async Task InterruptDraft()
     {

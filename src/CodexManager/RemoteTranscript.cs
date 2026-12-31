@@ -1,3 +1,4 @@
+using Markdig;
 using System.Collections.ObjectModel;
 using System.Text.Json;
 using System.Text.Json.Nodes;
@@ -65,5 +66,29 @@ internal static class RemoteTranscript
         }
         var keep = HistoryWindow.Last(messages, Chat.HistoryPageSize).Length;
         while (messages.Count > keep) { revisions.Remove(messages[0].Id); messages.RemoveAt(0); }
+    }
+
+    // The whole chat, page by page, as plain text and HTML for the clipboard.
+    public static async Task<(string Plain, string Html)> Export(Func<JsonObject, Task<JsonNode?>> call, CancellationToken token)
+    {
+        var plain = new System.Text.StringBuilder(); var html = new System.Text.StringBuilder();
+        var pipeline = new Markdig.MarkdownPipelineBuilder().UseAdvancedExtensions().DisableHtml().Build();
+        var after = -1;
+        while (true)
+        {
+            token.ThrowIfCancellationRequested();
+            var page = await call(new() { ["method"] = "chat/export", ["after"] = after }) ?? throw new IOException("Could not retrieve the complete chat. Reconnect and try again.");
+            foreach (var item in page["messages"]!.AsArray())
+            {
+                var label = item!["label"]!.GetValue<string>(); var text = item["text"]!.GetValue<string>();
+                plain.Append(label).Append('\n').Append(text).Append("\n\n");
+                html.Append("<h3>").Append(System.Net.WebUtility.HtmlEncode(label)).Append("</h3>").Append(Markdig.Markdown.ToHtml(text, pipeline));
+            }
+            if (page["after"] is null) break;
+            var next = page["after"]!.GetValue<int>();
+            if (next <= after) throw new IOException("The host returned a repeated chat page.");
+            after = next;
+        }
+        return (plain.ToString(), html.ToString());
     }
 }

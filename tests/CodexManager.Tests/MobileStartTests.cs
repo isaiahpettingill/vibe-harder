@@ -190,7 +190,7 @@ public class MobileStartTests
         var window = new Window { Content = view, Width = 400, Height = 800 }; window.Show();
         try
         {
-            var github = Named<StackPanel>(view, "RemoteGitHubIndicators");
+            var github = Named<StackPanel>(view, "RemotePullRequestPane");
             var scheduled = Named<Expander>(view, "ScheduledPanel");
             await Wait(() => github.IsEffectivelyVisible && scheduled.IsEffectivelyVisible);
             Volatile.Write(ref showIndicators, false);

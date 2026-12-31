@@ -179,6 +179,12 @@ public class RemoteDesktopTests
             await Wait(() => hostChat.Busy && window.FindControl<ListBox>("MessageList")!.Items.OfType<Message>().Any(m => m.Text == "Working"));
             composer.Text = "queued follow-up"; send.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
             await Wait(() => hostChat.QueuedInputs.Count == 1 && window.FindControl<Expander>("QueuePanel")!.IsVisible);
+            // Editing takes it off the host's queue and back into the composer, as for a local chat.
+            await Wait(() => window.FindControl<StackPanel>("QueueItems")!.GetLogicalDescendants().OfType<IconButton>().Any(b => b.Name == "EditQueued"));
+            window.FindControl<StackPanel>("QueueItems")!.GetLogicalDescendants().OfType<IconButton>().First(b => b.Name == "EditQueued").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            await Wait(() => hostChat.QueuedInputs.Count == 0 && composer.Text == "queued follow-up");
+            send.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            await Wait(() => hostChat.QueuedInputs.Count == 1 && window.FindControl<Expander>("QueuePanel")!.IsVisible);
             window.FindControl<StackPanel>("QueueItems")!.GetVisualDescendants().OfType<IconButton>().First(b => Equals(ToolTip.GetTip(b), "Remove queued message")).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
             await Wait(() => hostChat.QueuedInputs.Count == 0 && !window.FindControl<Expander>("QueuePanel")!.IsVisible);
             // The remote chat's sidebar action stops work without archiving it.
