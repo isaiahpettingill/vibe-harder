@@ -93,7 +93,7 @@ public sealed class SessionService(Store store, IList<Workspace> workspaces, ILi
     {
         var method = request["method"]?.GetValue<string>() ?? "";
         var result = await HandleCore(request);
-        if (method is not ("archive" or "rename" or "pin" or "pullRequest/dismiss" or "pullRequest/mergePrompt" or "issue/dismiss") && result is JsonObject summary && summary["id"] is JsonValue id && chats.FirstOrDefault(c => c.Id == id.GetValue<string>()) is { Archived: false } chat)
+        if (method is not ("archive" or "rename" or "pin" or "pullRequest/dismiss" or "pullRequest/mergePrompt" or "issue/dismiss" or "schedule/add" or "schedule/edit" or "schedule/remove") && result is JsonObject summary && summary["id"] is JsonValue id && chats.FirstOrDefault(c => c.Id == id.GetValue<string>()) is { Archived: false } chat)
             summary["preparing"] = runtime(chat, workspaces.Single(w => w.Id == chat.WorkspaceId)).IsPreparing;
         // A successful mutation reply must survive an immediate host restart.
         if (method is not ("list" or "chat") && !method.StartsWith("terminal/", StringComparison.Ordinal)) await store.FlushAsync();
@@ -268,6 +268,7 @@ public sealed class SessionService(Store store, IList<Workspace> workspaces, ILi
             return new JsonArray(hits.Select(hit => (JsonNode)new JsonObject { ["id"] = hit.Id, ["sequence"] = hit.Sequence, ["preview"] = hit.Preview }).ToArray());
         }
         if (method is "pullRequest/dismiss" or "pullRequest/mergePrompt" or "issue/dismiss") { ChatGitHubActions(chat, method, Text("url"), Text("prompt")); Changed?.Invoke(); return Summary(chat); }
+        if (method is "schedule/add" or "schedule/edit" or "schedule/remove") { ScheduleAction(chat, method, request); return Summary(chat, detail: true); }
         var active = runtime(chat, workspaceOwner);
         if (active.IsChangingHistory && method != "chat") throw new IOException("Wait for the history change to finish.");
         if (method == "history/options") return await active.HistoryOptions(request["messageId"]?.GetValue<string>(), request["sequence"]?.GetValue<int>() ?? -1);
@@ -379,8 +380,23 @@ public sealed class SessionService(Store store, IList<Workspace> workspaces, ILi
         return Summary(chat);
     }
     // Requests added after the first paired clients; a client offers an action only when its host lists it.
-    internal const string QueueReadFeature = "queue/read", GitHubFeature = "github";
-    internal static readonly string[] Features = [QueueReadFeature, GitHubFeature];
+    internal const string QueueReadFeature = "queue/read", GitHubFeature = "github", SchedulesFeature = "schedules";
+    internal static readonly string[] Features = [QueueReadFeature, GitHubFeature, SchedulesFeature];
+    private void ScheduleAction(Chat chat, string method, JsonObject request)
+    {
+        var id = request["scheduleId"]?.GetValue<string>();
+        if (method != "schedule/add" && !Schedules.ForChat(chat.Id).Any(send => send.Id == id)) throw new IOException("This send is no longer scheduled.");
+        if (method == "schedule/remove") { Schedules.Remove(id!); return; }
+        var schedule = SendSchedule.FromWire(request["schedule"]) ?? throw new IOException("A schedule is required.");
+        if (!Enum.IsDefined(schedule.Repeat) || string.IsNullOrEmpty(schedule.Zone)) throw new IOException("This schedule is not valid.");
+        // The device's time zone sets the schedule; an unknown one would fail every time it is due.
+        try { TimeZoneInfo.FindSystemTimeZoneById(schedule.Zone); }
+        catch (Exception error) when (error is TimeZoneNotFoundException or InvalidTimeZoneException) { throw new IOException("This computer does not know the time zone " + schedule.Zone + "."); }
+        var text = request["text"]?.GetValue<string>() ?? "";
+        var accepted = method == "schedule/edit" ? Schedules.Edit(id!, text, schedule)
+            : Schedules.Add(chat.Id, new PendingInput(text, (request["attachments"]?.Deserialize(StoreJsonContext.Default.AttachmentArray) ?? []).Select(a => a with { SourcePath = null }).ToArray()), schedule);
+        if (!accepted) throw new IOException(ScheduleEditor.NoFutureSend);
+    }
     private void ChatGitHubActions(Chat chat, string method, string url, string prompt)
     {
         ChatPullRequests.Load(store, chat); ChatIssues.Load(store, chat);

@@ -187,10 +187,21 @@ public class RemoteDesktopTests
             await Wait(() => hostChat.QueuedInputs.Count == 1 && window.FindControl<Expander>("QueuePanel")!.IsVisible);
             window.FindControl<StackPanel>("QueueItems")!.GetVisualDescendants().OfType<IconButton>().First(b => Equals(ToolTip.GetTip(b), "Remove queued message")).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
             await Wait(() => hostChat.QueuedInputs.Count == 0 && !window.FindControl<Expander>("QueuePanel")!.IsVisible);
+            // Sends scheduled for a remote chat are kept and cancelled on its host.
+            composer.Text = "Later";
+            var clock = window.FindControl<IconButton>("ScheduleSend")!;
+            await Wait(() => clock.IsEnabled);
+            var schedule = Assert.IsType<Flyout>(clock.Flyout); schedule.ShowAt(clock);
+            Assert.IsType<StackPanel>(Assert.IsType<ScrollViewer>(schedule.Content).Content).Children.OfType<Button>().Single(b => b.Name == "ConfirmScheduleSend").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            await Wait(() => service.Schedules.ForChat(hostChat.Id).SingleOrDefault()?.Input.Text == "Later" && composer.Text == "");
+            await Wait(() => window.FindControl<StackPanel>("ScheduledItems")!.GetLogicalDescendants().OfType<IconButton>().Any(b => b.Name == "CancelScheduledSend"));
+            window.FindControl<StackPanel>("ScheduledItems")!.GetLogicalDescendants().OfType<IconButton>().First(b => b.Name == "CancelScheduledSend").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            await Wait(() => !service.Schedules.ForChat(hostChat.Id).Any());
             // The remote chat's sidebar action stops work without archiving it.
             var remoteId = scope + hostChat.Id;
             window.GetLogicalDescendants().OfType<Button>().Single(b => b.Name == "Archive_" + remoteId).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
-            await Wait(() => !hostChat.Busy);
+            // The row's action follows this computer's view of the chat, which the next catalog brings.
+            await Wait(() => !hostChat.Busy && UiTests.Named<ListBox>(window, "Chats_" + scope + "hw").Items.OfType<Chat>().All(c => !c.Busy));
             Assert.False(hostChat.Archived);
 
             // Archive from the sidebar row archives on the host.

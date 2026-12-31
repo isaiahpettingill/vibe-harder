@@ -26,6 +26,7 @@ public sealed partial class RemoteView
     private Grid BuildChatHeader(params Control[] actions)
     {
         chatStatus.Bind(TextBlock.ForegroundProperty, this.GetResourceObservable("AppMuted"));
+        ScheduleEditor.Attach(chatComposer.ScheduleButton, () => chatId is { } open && connection is not null ? ScheduleTarget(open) : null);
         reconnectChat.Click += async (_, _) => await ChatAction("reconnect");
         resumeChat.Click += async (_, _) => await ChatAction("resume");
         archiveChat.Click += async (_, _) =>
@@ -63,6 +64,7 @@ public sealed partial class RemoteView
         workspaceHeading.Text = owner is null ? host.Name : host.Name + "  /  " + owner.Name;
         if (chatHeader is null) return;
         chatHeader.IsVisible = chatId is not null;
+        chatComposer.ScheduleButton.IsVisible = chatId is not null && hostFeatures.Contains(SessionService.SchedulesFeature);
         if (chatId is null) { chatState = null; chatStatus.IsVisible = false; return; }
         var state = chatState ?? ChatRow(chatId);
         var provider = Enum.TryParse<AgentProvider>(state?["provider"]?.GetValue<string>(), out var parsed) && Enum.IsDefined(parsed) ? parsed : (AgentProvider?)null;

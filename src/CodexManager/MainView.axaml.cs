@@ -811,7 +811,7 @@ public partial class MainView : UserControl
     {
         TranscriptPanel.SetShowProgress(MessageList, !viewingHistory && current is { Busy: true, NeedsPermission: false, NeedsLogin: false } && !ComposerLoading);
         var stop = ComposerShowsStop;
-        chatComposer.ScheduleButton.IsEnabled = current is { IsRemote: false, Archived: false };
+        chatComposer.ScheduleButton.IsEnabled = current is { Archived: false } chat && (!chat.IsRemote || RemoteSessionOf(chat)?.CanSchedule == true);
         if (!ReferenceEquals(promptDocumentChat, current) || current?.Archived == true)
         {
             promptDocumentChat = current;

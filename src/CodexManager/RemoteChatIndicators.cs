@@ -1,3 +1,4 @@
+using System.Text.Json;
 using System.Text.Json.Nodes;
 
 namespace CodexManager;
@@ -21,7 +22,18 @@ internal static class RemoteChatIndicators
             ["preview"] = Preview(send), ["due"] = send.WaitingForRun ? null : send.Due.ToString("O"),
             ["workflowUrl"] = send.Schedule.WorkflowRunUrl, ["waiting"] = send.WaitingForRun, ["checkFailed"] = send.RunCheckFailed
         }).ToArray());
+        // Whole records for clients that edit schedules; attachment contents stay on the host.
+        var sends = schedules.ForChat(chat.Id).ToArray();
+        summary["schedules"] = JsonSerializer.SerializeToNode(sends.Select(WithoutContents).ToArray(), ScheduledSendJson.Default.ScheduledSendArray);
+        summary["scheduleChecksFailed"] = new JsonArray(sends.Where(send => send.RunCheckFailed).Select(send => (JsonNode)JsonValue.Create(send.Id)!).ToArray());
     }
+
+    // A send as shown or exchanged: attachment names without their contents, and its wall-clock start.
+    internal static ScheduledSend WithoutContents(ScheduledSend send) => send with
+    {
+        Input = send.Input with { Attachments = send.Input.Attachments.Select(a => new Attachment(a.Name, a.MimeType, "")).ToArray() },
+        Schedule = send.Schedule.ForWire()
+    };
 
     private static string Preview(ScheduledSend send)
     {
@@ -50,6 +62,18 @@ internal static class RemoteChatIndicators
         ? waits.Select(Text).OfType<string>().Where(ChatPullRequests.ValidUrl).Distinct(StringComparer.OrdinalIgnoreCase).ToArray() : [];
     internal static string[] Hooks(JsonNode summary) => summary["hookWaits"] is JsonArray hooks
         ? hooks.Select(Text).OfType<string>().Where(hook => hook.Length is > 0 and <= 128).Distinct(StringComparer.Ordinal).Take(10).ToArray() : [];
+    // Null from hosts that do not send whole schedule records.
+    internal static ScheduledSend[]? Schedules(JsonNode summary)
+    {
+        if (summary["schedules"] is not JsonArray rows) return null;
+        try
+        {
+            var failed = summary["scheduleChecksFailed"] is JsonArray ids ? ids.Select(Text).OfType<string>().ToHashSet() : [];
+            return (rows.Deserialize(ScheduledSendJson.Default.ScheduledSendArray) ?? []).Select((send, i) =>
+                send with { RunCheckFailed = failed.Contains(send.Id), Schedule = SendSchedule.FromWire(rows[i]?["Schedule"]) ?? send.Schedule }).ToArray();
+        }
+        catch (JsonException) { return null; }
+    }
     internal static int ScheduledCount(JsonNode summary) => summary["scheduled"] is JsonValue value && value.TryGetValue<int>(out var count) ? Math.Max(0, count) : 0;
     internal static RemoteScheduledIndicator[] Scheduled(JsonNode summary) => Rows(summary["scheduledSends"]).Select(send => new RemoteScheduledIndicator(
         Text(send["preview"]) ?? "", DateTimeOffset.TryParse(Text(send["due"]), out var due) ? due : null,
@@ -69,6 +93,7 @@ internal static class RemoteChatIndicators
         if (!chat.RemotePullRequestWaits.SequenceEqual(waits)) chat.RemotePullRequestWaits = waits;
         if (summary["hookWaits"] is JsonArray) chat.RemoteHookWaits = Hooks(summary);
         if (summary["scheduledSends"] is JsonArray) chat.RemoteScheduledIndicators = Scheduled(summary);
+        if (summary["schedules"] is JsonArray) chat.RemoteSchedules = Schedules(summary);
         chat.PullRequestOpenedAt = DateTimeOffset.TryParse(Text(summary["pullRequestOpenedAt"]), out var opened) ? opened : null;
     }
 }

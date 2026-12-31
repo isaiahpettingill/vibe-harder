@@ -83,6 +83,66 @@ public class RemoteParityTests
         Assert.Contains(SessionService.QueueReadFeature, RemoteQueue.Features((await service.Handle(new() { ["method"] = "list" }))!));
     }
 
+    [Trait("Category", "CI")]
+    [AvaloniaTheory]
+    [InlineData("schedule/add", null, 24, null, false, "New,Existing", "notes,kept")]
+    [InlineData("schedule/add", null, -24, null, true, "Existing", "kept")]
+    [InlineData("schedule/add", null, 24, "Not/AZone", true, "Existing", "kept")]
+    [InlineData("schedule/edit", "c", 72, null, false, "New", "kept")]
+    [InlineData("schedule/edit", "other", 72, null, true, "Existing", "kept")]
+    [InlineData("schedule/remove", "c", 0, null, false, "", "")]
+    [InlineData("schedule/remove", "other", 0, null, true, "Existing", "kept")]
+    public async Task PairedDevicesScheduleOnlyTheirChatsSendsAndOnlyWhenTheyCanRun(string method, string? owner, int hours, string? zone, bool rejected, string expected, string contents)
+    {
+        using var store = new Store(Directory.CreateTempSubdirectory("remote-schedules-").FullName);
+        var workspace = new Workspace("w", "Test", store.DirectoryPath);
+        var chat = new Chat { Id = "c", WorkspaceId = "w" }; var other = new Chat { Id = "other", WorkspaceId = "w" };
+        using var service = new SessionService(store, [workspace], [chat, other], (_, _) => throw new InvalidOperationException("Scheduling must not start an agent"));
+        SendSchedule At(int offset, string? at = null) => new(DateTime.Now.AddHours(offset), SendRepeat.Once, 0b1111111, 2, null, at ?? TimeZoneInfo.Local.Id);
+        foreach (var id in new[] { "c", "other" }) service.Schedules.Add(id, new("Existing", [new Attachment("existing.txt", "text/plain", "kept")]), At(48));
+        var request = new JsonObject
+        {
+            ["method"] = method, ["chatId"] = "c", ["text"] = "New",
+            ["attachments"] = System.Text.Json.JsonSerializer.SerializeToNode(new[] { new Attachment("notes.txt", "text/plain", "notes") }, StoreJsonContext.Default.AttachmentArray),
+            ["schedule"] = System.Text.Json.JsonSerializer.SerializeToNode(At(hours, zone), ScheduledSendJson.Default.SendSchedule)
+        };
+        if (owner is not null) request["scheduleId"] = service.Schedules.ForChat(owner).Single().Id;
+
+        if (rejected) await Assert.ThrowsAsync<IOException>(() => service.Handle(request));
+        else
+        {
+            // The reply carries the chat's records as the client reads them, without attachment contents.
+            var shown = RemoteChatIndicators.Schedules((await service.Handle(request))!)!;
+            Assert.Equal(expected, string.Join(",", shown.Select(send => send.Input.Text)));
+            Assert.All(shown.SelectMany(send => send.Input.Attachments), attachment => Assert.Equal("", attachment.Data));
+        }
+        Assert.Equal(expected, string.Join(",", service.Schedules.ForChat("c").Select(send => send.Input.Text)));
+        Assert.Equal("Existing", Assert.Single(service.Schedules.ForChat("other")).Input.Text);
+        // The host keeps the real contents: new ones from the request, existing ones through an edit.
+        Assert.Equal(contents, string.Join(",", service.Schedules.ForChat("c").SelectMany(send => send.Input.Attachments).Select(a => a.Data)));
+    }
+
+    // A start is the clock time the user picked in the schedule's zone, whatever UTC offset the
+    // device that wrote it was in.
+    [Trait("Category", "CI")]
+    [AvaloniaTheory]
+    [InlineData("+05:00")]
+    [InlineData("-08:00")]
+    [InlineData("Z")]
+    [InlineData("")]
+    public async Task ScheduledStartsKeepTheirClockTimeBetweenDevicesInDifferentOffsets(string offset)
+    {
+        using var store = new Store(Directory.CreateTempSubdirectory("remote-schedule-clock-").FullName);
+        var workspace = new Workspace("w", "Test", store.DirectoryPath); var chat = new Chat { Id = "c", WorkspaceId = "w" };
+        using var service = new SessionService(store, [workspace], [chat], (_, _) => throw new InvalidOperationException("Scheduling must not start an agent"));
+        var day = DateTime.Today.AddDays(3);
+        var schedule = new JsonObject { ["Start"] = day.ToString("yyyy-MM-dd") + "T10:30:00" + offset, ["Repeat"] = (int)SendRepeat.Once, ["Days"] = 0b1111111, ["Hours"] = 2, ["End"] = null, ["Zone"] = TimeZoneInfo.Local.Id };
+        var reply = await service.Handle(new() { ["method"] = "schedule/add", ["chatId"] = "c", ["text"] = "Later", ["schedule"] = schedule });
+        Assert.Equal(day.AddHours(10.5), Assert.Single(service.Schedules.ForChat("c")).Schedule.Start);
+        // And the device reads back the same clock time.
+        Assert.Equal(day.AddHours(10.5), Assert.Single(RemoteChatIndicators.Schedules(reply!)!).Schedule.Start);
+    }
+
     private static JsonObject FakeHost(JsonObject request, bool current) => request["method"]!.GetValue<string>() switch
     {
         "list" => new()
@@ -126,6 +186,7 @@ public class RemoteParityTests
             IconButton[] Buttons(string pane) => view.GetLogicalDescendants().OfType<StackPanel>().First(p => p.Name == pane).GetLogicalDescendants().OfType<IconButton>().ToArray();
             await Wait(() => Buttons("RemoteQueueItems").Any(b => b.Name == "EditQueued") && view.GetLogicalDescendants().OfType<StackPanel>().First(p => p.Name == "RemotePullRequestPane").Children.Count > 0);
             Assert.Equal(current, Buttons("RemotePullRequestPane").Any(b => b.Name == "DismissPullRequest"));
+            Assert.Equal(current, view.GetLogicalDescendants().OfType<IconButton>().First(b => b.Name == "ScheduleSend").IsVisible);
             Buttons("RemoteQueueItems").First(b => b.Name == "EditQueued").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
             var composer = view.GetLogicalDescendants().OfType<ComposerEditor>().First(c => c.Name == "RemoteComposer");
             if (current) await Wait(() => composer.Text == "Queued" && requests.Contains("queue/remove"));
@@ -180,6 +241,17 @@ public class RemoteParityTests
             Click(Named<StackPanel>("RemotePullRequestPane").GetVisualDescendants().OfType<IconButton>().First(b => b.Name == "DismissPullRequest"));
             Click(Named<StackPanel>("RemoteIssuePane").GetVisualDescendants().OfType<IconButton>().First(b => b.Name == "HideIssue"));
             await Wait(() => hostChat.PullRequests.All(p => p.Dismissed) && hostChat.Issues.All(i => i.Dismissed) && !Named<StackPanel>("RemotePullRequestPane").IsEffectivelyVisible && !Named<StackPanel>("RemoteIssuePane").IsEffectivelyVisible);
+
+            // A send scheduled from the phone is kept on the host and can be cancelled there.
+            Named<ComposerEditor>("RemoteComposer").Text = "Later";
+            var clock = Named<IconButton>("ScheduleSend");
+            await Wait(() => clock.IsVisible);
+            var schedule = Assert.IsType<Flyout>(clock.Flyout); schedule.ShowAt(clock);
+            Assert.IsType<StackPanel>(Assert.IsType<ScrollViewer>(schedule.Content).Content).Children.OfType<Button>().Single(b => b.Name == "ConfirmScheduleSend").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            await Wait(() => service.Schedules.ForChat("c").SingleOrDefault()?.Input.Text == "Later" && Named<ComposerEditor>("RemoteComposer").Text == "");
+            await Wait(() => Named<StackPanel>("ScheduledItems").GetLogicalDescendants().OfType<IconButton>().Any(b => b.Name == "CancelScheduledSend"));
+            Click(Named<StackPanel>("ScheduledItems").GetLogicalDescendants().OfType<IconButton>().First(b => b.Name == "CancelScheduledSend"));
+            await Wait(() => !service.Schedules.ForChat("c").Any());
 
             // While the agent works the header action stops it; then the chat can be deleted.
             var archive = Named<IconButton>("RemoteArchiveChat");

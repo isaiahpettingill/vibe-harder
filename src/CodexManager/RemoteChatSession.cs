@@ -219,6 +219,18 @@ public sealed class RemoteChatSession : IChatSession
     public bool CanChangeGitHub => host.Features.Contains(SessionService.GitHubFeature);
     public async Task<PendingInput> ReadQueued(PendingInput input) =>
         RemoteQueue.Recovered(await Call(new() { ["method"] = "queue/read", ["queueId"] = input.Id }) ?? throw new IOException(host.LastError ?? "The host did not respond."));
+    public bool CanSchedule => host.Features.Contains(SessionService.SchedulesFeature);
+    // Scheduled sends live on the host; these return the reason a change was refused, or null.
+    internal Task<string?> AddSchedule(PendingInput input, SendSchedule schedule) => Scheduling(new() { ["method"] = "schedule/add", ["text"] = input.Text,
+        ["attachments"] = JsonSerializer.SerializeToNode(input.Attachments, StoreJsonContext.Default.AttachmentArray), ["schedule"] = schedule.ToWire() });
+    internal Task<string?> EditSchedule(string id, string text, SendSchedule schedule) => Scheduling(new() { ["method"] = "schedule/edit", ["scheduleId"] = id, ["text"] = text,
+        ["schedule"] = schedule.ToWire() });
+    public Task<string?> RemoveSchedule(string id) => Scheduling(new() { ["method"] = "schedule/remove", ["scheduleId"] = id });
+    private async Task<string?> Scheduling(JsonObject request)
+    {
+        try { await Required(request, "The host did not respond."); return null; }
+        catch (IOException error) { return error.Message; }
+    }
     // Editors stay open with what was typed when the host does not accept a change.
     public Task<bool> SetMergePrompt(string url, string? prompt) => Accepted(new() { ["method"] = "pullRequest/mergePrompt", ["url"] = url, ["prompt"] = prompt ?? "" });
     public Task<bool> DismissPullRequest(string url) => Accepted(new() { ["method"] = "pullRequest/dismiss", ["url"] = url });

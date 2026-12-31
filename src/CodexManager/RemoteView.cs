@@ -795,7 +795,7 @@ public sealed partial class RemoteView : UserControl, IDisposable
         var result = await Call(new() { ["method"] = "list" }); if (result is null || lifetime.IsCancellationRequested) return;
         enabledProviders = AgentProviders.All.Where(p => result["providers"] is JsonArray providers ? providers.Any(v => v?.GetValue<string>() == p.Provider.ToString()) : !AgentProviders.IsAdditional(p.Provider)).ToArray();
         chatRows = result["chats"]!.AsArray();
-        hostFeatures = RemoteQueue.Features(result);
+        hostFeatures = RemoteQueue.Features(result); UpdateChatHeader();
         if (result["permissions"] is JsonArray pending)
         {
             foreach (var permission in pending.OfType<JsonObject>())

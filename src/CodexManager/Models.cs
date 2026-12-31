@@ -76,6 +76,8 @@ public sealed class Chat : Observable
     internal string[] RemoteHookWaits { get; set; } = [];
     internal string[] RemotePullRequestWaits { get => remotePullRequestWaits; set => Set(ref remotePullRequestWaits, value); }
     internal RemoteScheduledIndicator[] RemoteScheduledIndicators { get; set; } = [];
+    // The host's whole schedule records, when the host sends them (null otherwise).
+    internal ScheduledSend[]? RemoteSchedules { get; set; }
     private long recentPullRequest;
     internal long RecentPullRequest { get => recentPullRequest; set => Set(ref recentPullRequest, value); }
     internal void PullRequestsChanged() { PullRequestVersion++; Changed(nameof(PullRequestVersion)); OpenPullRequestCount = PullRequests.Count(p => p.State != "MERGED" && !p.Dismissed); Changed(nameof(HasOpenPullRequests)); }

@@ -20,7 +20,7 @@ public sealed partial class RemoteView
     {
         indicatorSummary = summary;
         var hideIssues = preferences?.Setting(MainView.HideIssuesKey) == "1";
-        var snapshot = summary is null ? null : string.Join("\n", new[] { "hookWaits", "scheduled", "scheduledSends" }.Select(key => summary[key]?.ToJsonString()));
+        var snapshot = summary is null ? null : string.Join("\n", new[] { "hookWaits", "scheduled", "scheduledSends", "schedules", "scheduleChecksFailed" }.Select(key => summary[key]?.ToJsonString()));
         // Rebuilt only when they change, so an open merge prompt editor is not closed by other updates.
         var gitHub = summary is null ? null : hideIssues + "\n" + hostFeatures.Contains(SessionService.GitHubFeature) + "\n" + string.Join("\n", new[] { "pullRequests", "issues", "pullRequestWaits" }.Select(key => summary[key]?.ToJsonString()));
         if (gitHub != gitHubSnapshot)
@@ -35,8 +35,38 @@ public sealed partial class RemoteView
         if (snapshot == indicatorSnapshot) return;
         indicatorSnapshot = snapshot;
         chatComposer.HookPanel.ShowHooks(summary is null ? [] : RemoteChatIndicators.Hooks(summary));
-        RemoteIndicatorViews.ShowScheduled(chatComposer, summary is null ? 0 : RemoteChatIndicators.ScheduledCount(summary),
+        if (summary is not null && RemoteChatIndicators.Schedules(summary) is { } schedules && chatId is { } id)
+            ScheduleEditor.ShowRows(chatComposer, schedules, ScheduleTarget(id), Failed);
+        else RemoteIndicatorViews.ShowScheduled(chatComposer, summary is null ? 0 : RemoteChatIndicators.ScheduledCount(summary),
             summary is null ? [] : RemoteChatIndicators.Scheduled(summary));
+    }
+    private void Failed(string message) { status.IsVisible = true; status.Text = message; }
+
+    // Scheduled sends live on the host; unfinished schedules are kept on this device.
+    private ScheduleTarget ScheduleTarget(string id)
+    {
+        var key = ScheduledSends.DraftKey("remote:" + host.Address + ":" + host.Port + ":" + id);
+        async Task<string?> Scheduling(JsonObject request)
+        {
+            string? error = null;
+            request["chatId"] = id;
+            var result = await Call(request, quiet: true, failed: message => error = message);
+            if (result is null) return error ?? "Reconnect and try again.";
+            if (id == chatId) { indicatorSnapshot = null; UpdateIndicators(result); timer.Interval = TimeSpan.FromMilliseconds(250); }
+            return null;
+        }
+        JsonNode? Schedule(SendSchedule schedule) => schedule.ToWire();
+        return new(
+            () => ScheduledSends.ReadDraft(OperatingSystem.IsBrowser() ? BrowserPlatform.Read(key) : preferences?.Setting(key)),
+            draft => { var value = ScheduledSends.WriteDraft(draft); if (OperatingSystem.IsBrowser()) BrowserPlatform.Write(key, value); else preferences?.Setting(key, value); },
+            () => chatId == id ? composer.Text ?? "" : "",
+            () => chatId == id ? attachments.Select(AttachmentFiles.WithSavedEdits).ToArray() : [],
+            () => { if (chatId != id) return; composer.Text = ""; attachments.Clear(); RefreshAttachments(); },
+            () => chatId == id,
+            (input, schedule) => Scheduling(new() { ["method"] = "schedule/add", ["text"] = input.Text,
+                ["attachments"] = System.Text.Json.JsonSerializer.SerializeToNode(input.Attachments, StoreJsonContext.Default.AttachmentArray), ["schedule"] = Schedule(schedule) }),
+            (send, text, schedule) => Scheduling(new() { ["method"] = "schedule/edit", ["scheduleId"] = send.Id, ["text"] = text, ["schedule"] = Schedule(schedule) }),
+            async send => { if (await Scheduling(new() { ["method"] = "schedule/remove", ["scheduleId"] = send.Id }) is { } error) throw new IOException(error); });
     }
 
     private ChatGitHubActions GitHubActions()

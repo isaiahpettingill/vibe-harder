@@ -10,6 +10,19 @@ internal sealed record SendSchedule(DateTime Start, SendRepeat Repeat, int Days,
 {
     public string? WorkflowRunUrl { get; init; }
 
+    // Start is a wall-clock time in Zone. JSON written from a Local time carries the writer's UTC
+    // offset, which another computer would convert, so paired devices exchange the clock time as written.
+    internal static SendSchedule? FromWire(System.Text.Json.Nodes.JsonNode? node)
+    {
+        if (node?.Deserialize(ScheduledSendJson.Default.SendSchedule) is not { } schedule) return null;
+        var start = node["Start"] is System.Text.Json.Nodes.JsonValue value && value.TryGetValue<string>(out var text)
+            && DateTimeOffset.TryParse(text, System.Globalization.CultureInfo.InvariantCulture, System.Globalization.DateTimeStyles.None, out var at)
+            ? at.DateTime : DateTime.SpecifyKind(schedule.Start, DateTimeKind.Unspecified);
+        return schedule with { Start = start };
+    }
+    internal SendSchedule ForWire() => this with { Start = DateTime.SpecifyKind(Start, DateTimeKind.Unspecified) };
+    internal System.Text.Json.Nodes.JsonNode? ToWire() => JsonSerializer.SerializeToNode(ForWire(), ScheduledSendJson.Default.SendSchedule);
+
     public static SendSchedule After(GitHubWorkflowRun run) => new(DateTime.MinValue, SendRepeat.GitHubRun, 0, 0, null, "UTC") { WorkflowRunUrl = run.Url };
 
     public DateTimeOffset? FirstDue(DateTimeOffset now) => Repeat == SendRepeat.GitHubRun
@@ -47,6 +60,7 @@ internal sealed record ScheduledSend(string Id, string ChatId, PendingInput Inpu
 
 [JsonSerializable(typeof(ScheduledSend[]))]
 [JsonSerializable(typeof(ScheduledSendDraft))]
+[JsonSerializable(typeof(SendSchedule))]
 internal partial class ScheduledSendJson : JsonSerializerContext;
 
 internal sealed partial class ScheduledSends(Store store, IList<Workspace> workspaces, IList<Chat> chats, Func<Chat, Workspace, ChatRuntime> runtime) : IDisposable
@@ -75,13 +89,14 @@ internal sealed partial class ScheduledSends(Store store, IList<Workspace> works
     public IEnumerable<ScheduledSend> ForChat(string id) => ByChat[id].OrderBy(send => send.Due);
     public int CountFor(string id) => ByChat[id].Count();
 
-    public ScheduledSendDraft? DraftFor(string chatId) => store.Setting(DraftKey(chatId)) is { Length: > 0 } value
-        ? JsonSerializer.Deserialize(value, ScheduledSendJson.Default.ScheduledSendDraft) : null;
+    public ScheduledSendDraft? DraftFor(string chatId) => ReadDraft(store.Setting(DraftKey(chatId)));
 
-    public void SaveDraft(string chatId, ScheduledSendDraft? draft) => store.Setting(DraftKey(chatId), draft is null
-        ? "" : JsonSerializer.Serialize(draft, ScheduledSendJson.Default.ScheduledSendDraft));
+    public void SaveDraft(string chatId, ScheduledSendDraft? draft) => store.Setting(DraftKey(chatId), WriteDraft(draft));
 
-    private static string DraftKey(string chatId) => "scheduledSendDraft:" + chatId;
+    // Paired devices keep their unfinished schedules in their own settings under the same key.
+    internal static string DraftKey(string chatId) => "scheduledSendDraft:" + chatId;
+    internal static ScheduledSendDraft? ReadDraft(string? value) => value is { Length: > 0 } ? JsonSerializer.Deserialize(value, ScheduledSendJson.Default.ScheduledSendDraft) : null;
+    internal static string WriteDraft(ScheduledSendDraft? draft) => draft is null ? "" : JsonSerializer.Serialize(draft, ScheduledSendJson.Default.ScheduledSendDraft);
 
     public bool Add(string chatId, PendingInput input, SendSchedule schedule, bool resumeAfterRun = false)
     {
