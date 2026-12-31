@@ -6,7 +6,8 @@ internal static partial class PullRequestCreation
 {
     private const RegexOptions Options = RegexOptions.CultureInvariant | RegexOptions.NonBacktracking;
 
-    [GeneratedRegex(@"(?:^|[\n;&|])\s*(?:command\s+)?gh\s+(?:(?:--repo|-R)\s+\S+\s+)?pr\s+create(?:\s|$)", Options)]
+    // Also inside a command substitution, as in url=$(gh pr create ...).
+    [GeneratedRegex(@"(?:^|[\n;&|(`])\s*(?:command\s+)?gh\s+(?:(?:--repo|-R)\s+\S+\s+)?pr\s+create(?:\s|$)", Options)]
     private static partial Regex Shell();
 
     // Python wrappers often use an argv array to pass a multiline PR body safely.

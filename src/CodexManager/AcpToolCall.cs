@@ -92,7 +92,7 @@ public sealed class AcpToolCall
         var options = System.Text.RegularExpressions.RegexOptions.CultureInvariant;
         var timeout = TimeSpan.FromMilliseconds(100);
         var merge = System.Text.RegularExpressions.Regex.Match(command,
-            @"(?:^|[\n;&|])\s*gh\s+(?:(?:--repo|-R)\s+(?<repo>[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)\s+)?pr\s+merge\b(?<args>[^\r\n;&|]*)", options, timeout);
+            @"(?:^|[\n;&|(`])\s*gh\s+(?:(?:--repo|-R)\s+(?:(?<repo>[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)|\S+)\s+)?pr\s+merge\b(?<args>[^\r\n;&|)`]*)", options, timeout);
         if (!merge.Success) return [];
         var text = command + "\n" + Content + "\n" + output + "\n" + RawOutput;
         var references = new List<string>();
@@ -122,7 +122,7 @@ public sealed class AcpToolCall
         var timeout = TimeSpan.FromMilliseconds(100);
         var options = System.Text.RegularExpressions.RegexOptions.CultureInvariant;
         var match = System.Text.RegularExpressions.Regex.Match(command,
-            @"(?:^|[\n;&|])\s*gh\s+(?:(?:--repo|-R)\s+(?<repo>[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)\s+)?issue\s+(?:create|edit|comment|close|reopen)\b(?<args>[^\r\n;&|]*)", options, timeout);
+            @"(?:^|[\n;&|(`])\s*gh\s+(?:(?:--repo|-R)\s+(?:(?<repo>[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)|\S+)\s+)?issue\s+(?:create|edit|comment|close|reopen)\b(?<args>[^\r\n;&|)`]*)", options, timeout);
         if (!match.Success) return null;
         var args = match.Groups["args"].Value;
         var repo = match.Groups["repo"].Value;
